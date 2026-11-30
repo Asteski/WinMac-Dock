@@ -19,6 +19,7 @@ internal sealed partial class DockWindow
         public bool Console { get; } = console;
         public bool Minimized { get; set; } = minimized;
         public long RetryAfter { get; set; }
+        public bool IdleRetryAvailable { get; set; } = true;
         public WriteableBitmap? Image { get; set; }
         public WriteableBitmap? ForegroundFrame { get; set; }
         public Task<WriteableBitmap?>? Capture { get; set; }
@@ -68,7 +69,7 @@ internal sealed partial class DockWindow
             Native.GetWindowThreadProcessId(window.Handle, out uint process);
             if (process != state.Process) return;
         }
-        ShellService.Activate(window, true);
+        ActivateWithGenie(window, true);
     }
 
     private TaskWindow ThumbnailWindowFor(DockEntry entry) => Settings.GroupWindows
@@ -117,7 +118,7 @@ internal sealed partial class DockWindow
 
         var window = tracker.Describe(handle);
         if (window == null || window.Minimized) return;
-        RequestWindowSnapshot(window);
+        RequestWindowSnapshot(window, refresh: true);
     }
 
     private void CheckForegroundThumbnail()
@@ -170,7 +171,13 @@ internal sealed partial class DockWindow
                 captureNeeded = false;
             }
             else if (captureNeeded && !window.Minimized) state.ForegroundFrame = null;
-            captureNeeded |= !window.Minimized && state.Image == null && Environment.TickCount64 >= state.RetryAfter;
+            if (captureNeeded) state.IdleRetryAvailable = true;
+            else if (!window.Minimized && state.Image == null && state.IdleRetryAvailable
+                && Environment.TickCount64 >= state.RetryAfter && state.Capture is { IsCompleted: true })
+            {
+                state.IdleRetryAvailable = false;
+                captureNeeded = true;
+            }
         }
 
         // Explorer can paint its folder or drive icon instead of the window
@@ -188,7 +195,7 @@ internal sealed partial class DockWindow
     {
         try
         {
-            var snapshot = await LoadWindowSnapshot(handle, state.Process, state.Explorer, state.PreferForegroundCapture, () => fullscreenIdleActive || closing);
+            var snapshot = await LoadWindowSnapshot(handle, state.Process, state.Explorer, state.PreferForegroundCapture, originalGenieActive && state.Explorer, () => fullscreenIdleActive || closing);
             Native.GetWindowThreadProcessId(handle, out uint process);
             if (snapshot != null && !closing && !fullscreenIdleActive && process == state.Process
                 && windowThumbnails.TryGetValue(handle, out var current) && current == state)
@@ -264,7 +271,7 @@ internal sealed partial class DockWindow
         }
     }
 
-    private static async Task<WriteableBitmap?> LoadWindowSnapshot(nint handle, uint process, bool explorer, bool preferForegroundCapture, Func<bool> shouldStop)
+    private static async Task<WriteableBitmap?> LoadWindowSnapshot(nint handle, uint process, bool explorer, bool preferForegroundCapture, bool screenOnly, Func<bool> shouldStop)
     {
         byte[]? png = await Task.Run(async () =>
         {
@@ -282,9 +289,9 @@ internal sealed partial class DockWindow
                     frame = null;
                     // Console hosts can stall PrintWindow or paint a blank GPU surface.
                     // Capture the visible foreground frame before asking them to repaint.
-                    if (preferForegroundCapture && attempt == 0)
+                    if (screenOnly || preferForegroundCapture && attempt == 0)
                         frame = CaptureWindowThumbnail(handle, process, flags, explorer, captureForegroundPixels: true);
-                    frame ??= CaptureWindowThumbnail(handle, process, flags, explorer);
+                    if (!screenOnly) frame ??= CaptureWindowThumbnail(handle, process, flags, explorer);
                 }
                 finally { windowCaptureSlots.Release(); }
                 if (frame != null || !Native.IsWindow(handle)) return frame;
@@ -315,7 +322,7 @@ internal sealed partial class DockWindow
         return thumbnail;
     }
 
-    private static byte[]? CaptureWindowThumbnail(nint handle, uint process, uint flags, bool explorer, bool captureForegroundPixels = false)
+    private static byte[]? CaptureWindowThumbnail(nint handle, uint process, uint flags, bool explorer, bool captureForegroundPixels = false, int maxSide = 256)
     {
         Native.GetWindowThreadProcessId(handle, out uint actualProcess);
         if (actualProcess != process || !Native.IsWindowVisible(handle)
@@ -328,6 +335,7 @@ internal sealed partial class DockWindow
             if (!GetWindowPlacement(handle, ref placement)) return null;
             bounds = placement.NormalPosition;
         }
+        if (captureForegroundPixels) bounds = new Native.RECT(Native.Bounds(handle));
         int width = bounds.Right - bounds.Left;
         int height = bounds.Bottom - bounds.Top;
         if (width <= 0 || height <= 0 || (long)width * height > 20_000_000) return null;
@@ -350,7 +358,7 @@ internal sealed partial class DockWindow
 
         if (explorer && Native.IsIconic(handle)) return null;
 
-        const int maxSide = 256;
+
         double scale = Math.Min(1d, (double)maxSide / Math.Max(width, height));
         using var thumbnail = new Bitmap(Math.Max(1, (int)Math.Round(width * scale)),
             Math.Max(1, (int)Math.Round(height * scale)), PixelFormat.Format24bppRgb);

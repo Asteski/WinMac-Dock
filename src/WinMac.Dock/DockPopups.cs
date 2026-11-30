@@ -27,7 +27,7 @@ internal sealed partial class DockWindow
                 double extent = Vertical ? surface.ActualHeight : surface.ActualWidth;
                 double maximum = ((Vertical ? monitor.Work.Bottom - hostBounds.Top : monitor.Work.Right - hostBounds.Left) - 12) / scale - extent;
                 double center = Vertical ? target.Y + anchor.ActualHeight / 2 : target.X + anchor.ActualWidth / 2;
-                double desired = Math.Clamp(center - extent / 2, minimum, Math.Max(minimum, maximum));
+                double desired = Math.Clamp(center - (!Vertical && content is FolderPane { IsFan: true } fan ? fan.FanAnchorX : extent / 2), minimum, Math.Max(minimum, maximum));
                 double delta = desired - (Vertical ? origin.Y : origin.X);
                 if (Math.Abs(delta * scale) < .5) return;
                 if (Vertical) popup.VerticalOffset += delta;
@@ -42,11 +42,13 @@ internal sealed partial class DockWindow
         flyout.Closed += (_, _) => opened = false;
     }
 
-    private void AnimateFolderFlyout(Flyout flyout, FrameworkElement content)
+    private const int FolderSlideDurationMs = 320;
+    private void AnimateFolderFlyout(Flyout flyout, FrameworkElement content, Action<bool>? onSlideStart = null)
     {
         // Keep WinUI's popup HWND stationary. Its placement manager owns native
         // coordinates; moving that HWND causes a full-size flash and repositioning.
         flyout.AreOpenCloseAnimationsEnabled = false;
+        if (!Motion || !(Settings.AnimateFolderFlyoutOpening || Settings.AnimateFolderFlyoutClosing)) return;
         FlyoutPresenter? presenter = null;
         TranslateTransform? slide = null;
         Transform? originalTransform = null;
@@ -62,8 +64,8 @@ internal sealed partial class DockWindow
         double offset = 0, from = 0, to = 0;
         double dx = 0, dy = 0;
         long started = 0;
-        const int folderFlyoutDurationMs = 320;
-        int duration = folderFlyoutDurationMs;
+
+        int duration = FolderSlideDurationMs;
         bool exiting = false, allowClose = false;
         void PutBehindDock()
         {
@@ -106,7 +108,7 @@ internal sealed partial class DockWindow
             settled = bounds.Pixels;
             if (settled.Width <= 0 || settled.Height <= 0) return;
             // Mask the native backdrop before presenting the first frame.
-            Native.SetDockRegion(popupWindow, new PixelRect(0, 0, 0, 0));
+            if (Settings.AnimateFolderFlyoutOpening) Native.SetDockRegion(popupWindow, new PixelRect(0, 0, 0, 0));
             // The XAML outline moves with the presenter; suppress a second,
             // stationary DWM outline on the native popup window.
             int noBorder = unchecked((int)0xFFFFFFFE);
@@ -179,6 +181,7 @@ internal sealed partial class DockWindow
             {
                 if (!exiting) { RefreshSurfaceBounds(); from = travel; }
                 started = System.Diagnostics.Stopwatch.GetTimestamp();
+                onSlideStart?.Invoke(exiting);
                 Paint(from);
                 return;
             }
@@ -213,9 +216,10 @@ internal sealed partial class DockWindow
                 return;
             }
             RefreshSurfaceBounds();
+            if (!Settings.AnimateFolderFlyoutOpening) return;
             Paint(travel);
             PutBehindDock();
-            Begin(0, folderFlyoutDurationMs);
+            Begin(0, FolderSlideDurationMs);
         };
         flyout.Closing += (_, args) =>
         {
@@ -225,7 +229,7 @@ internal sealed partial class DockWindow
             exiting = true;
             PutBehindDock();
             if (presenter != null) presenter.IsHitTestVisible = false;
-            Begin(travel, folderFlyoutDurationMs);
+            Begin(travel, FolderSlideDurationMs);
         };
         flyout.Closed += (_, _) =>
         {
@@ -248,10 +252,12 @@ internal sealed partial class DockWindow
         foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot))
             if (popup.Child is FlyoutPresenter presenter)
             {
+                presenter.IsDefaultShadowEnabled = Settings.ShowFlyoutShadows;
                 presenter.BorderBrush = popupBorderBrush;
                 presenter.BorderThickness = new Thickness(1);
                 presenter.RequestedTheme = root.RequestedTheme;
             }
+            else if (popup.Child is MenuFlyoutPresenter menu) menu.IsDefaultShadowEnabled = Settings.ShowFlyoutShadows;
     }
     // Non-activating dock windows can miss native light dismissal. Watch only
     // while a flyout is open, and keep clicks inside nested popups untouched.
@@ -333,7 +339,28 @@ internal sealed partial class DockWindow
             if (anchor is Grid { Tag: DockEntry { Item.Kind: ItemKind.Spacer } entry } spacer)
             {
                 var highlight = CreateSpacerOutline(spacer);
-                if (!entry.Item.ExpandSpacer)
+                if (entry.Item.ExpandSpacer && hoverWave != null)
+                {
+                    var origin = spacer.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+                    double start = Vertical ? origin.Y : origin.X;
+                    var clip = spacer.Clip?.Rect;
+                    double end = start + (Vertical ? clip?.Height ?? spacer.ActualHeight : clip?.Width ?? spacer.ActualWidth);
+                    double visibleStart = start, visibleEnd = end;
+                    int index = Array.FindIndex(hoverSlots, slot => slot.Element == spacer);
+                    for (int i = 0; index >= 0 && i < hoverSlots.Length; i++)
+                    {
+                        var bounds = hoverSlots[i].HitBounds;
+                        if (bounds.IsEmpty || bounds.Width <= 0) continue;
+                        if (i < index) visibleStart = Math.Max(visibleStart, Vertical ? bounds.Bottom : bounds.Right);
+                        if (i > index) visibleEnd = Math.Min(visibleEnd, Vertical ? bounds.Top : bounds.Left);
+                    }
+                    double length = Math.Max(0, visibleEnd - visibleStart - 8);
+                    double inset = visibleStart - start + 4;
+                    if (Vertical) { highlight.Height = length; highlight.VerticalAlignment = VerticalAlignment.Top; }
+                    else { highlight.Width = length; highlight.HorizontalAlignment = HorizontalAlignment.Left; }
+                    highlight.Margin = Vertical ? new Thickness(4, inset, 4, 4) : new Thickness(inset, 4, 4, 4);
+                }
+                else if (!entry.Item.ExpandSpacer)
                 {
                     highlight.Width = highlight.Height = Math.Max(0, Math.Min(ButtonSize, ButtonCrossSize) - 8);
                     highlight.HorizontalAlignment = HorizontalAlignment.Center;

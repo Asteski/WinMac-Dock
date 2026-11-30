@@ -31,6 +31,7 @@ internal static partial class ShellService
                     IExplorerBrowserWindow? browser = null;
                     try
                     {
+                        if (window is null) continue;
                         nint handle = (nint)Convert.ToInt64(window.HWND);
                         if (!handles.Contains(handle)) continue;
                         // ShellWindows includes inactive tabs with the same top-level
@@ -42,10 +43,26 @@ internal static partial class ShellService
                             if (services.QueryService(ref service, ref iid, out browser) >= 0 && browser.GetWindow(out var tab) >= 0
                                 && tab != 0 && !Native.IsWindowVisible(tab)) continue;
                         }
-                        document = window.Document; folder = ((dynamic)document!).Folder; self = ((dynamic)folder!).Self;
-                        string target = Convert.ToString(((dynamic)self!).Path) ?? "";
+                        string? target = null;
+                        try
+                        {
+                            document = window.Document;
+                            folder = ((dynamic?)document)?.Folder;
+                            self = ((dynamic?)folder)?.Self;
+                            target = Convert.ToString(((dynamic?)self)?.Path);
+                        }
+                        catch (COMException ex) when (ex.ErrorCode == unchecked((int)0x80004005)) { }
+                        if (string.IsNullOrEmpty(target))
+                        {
+                            string? location = Convert.ToString(window.LocationURL);
+                            if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || !uri.IsFile) continue;
+                            target = uri.LocalPath;
+                        }
                         if (target.Length > 0) result[handle] = target;
                     }
+                    // ShellWindows can retain a closing tab after its automation object stops responding.
+                    catch (COMException ex) when (ex.ErrorCode == unchecked((int)0x80004005) ||
+                                                  ex.ErrorCode == unchecked((int)0x80010108)) { }
                     catch (Exception ex) { Log.Write(ex); }
                     finally { Release(browser); Release(self); Release(folder); Release(document); Release(window); }
                 }
@@ -56,8 +73,8 @@ internal static partial class ShellService
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
         return completion.Task;
     }
-    internal sealed record ExplorerLocation(string Name, string Target, bool Pinned);
-    internal static IReadOnlyList<ExplorerLocation> ExplorerLocations()
+    internal sealed record ExplorerLocation(string Name, string Target, bool Pinned, bool Folder = true);
+    internal static IReadOnlyList<ExplorerLocation> ExplorerLocations(bool files, bool folders, int fileLimit, int folderLimit)
     {
         object? shell = null, folder = null, items = null;
         var result = new List<ExplorerLocation>();
@@ -92,12 +109,16 @@ internal static partial class ShellService
                     entry = ((dynamic)folder!).ParseName(Path.GetFileName(path));
                     link = ((dynamic)entry!).GetLink;
                     target = ((dynamic)link!).Target;
-                    if (target == null || !(bool)((dynamic)target).IsFolder) continue;
+                    if (target == null) continue;
+                    bool isFolder = (bool)((dynamic)target).IsFolder;
+                    if (!(isFolder ? folders : files)) continue;
                     string targetPath = Convert.ToString(((dynamic)target).Path) ?? "";
                     string name = Convert.ToString(((dynamic)target).Name) ?? "";
-                    if (targetPath.Length > 0 && name.Length > 0 && !result.Any(p => p.Target.Equals(targetPath, StringComparison.OrdinalIgnoreCase)))
-                        result.Add(new(name, targetPath, false));
-                    if (result.Count(p => !p.Pinned) >= 10) break;
+                    if (!Path.IsPathFullyQualified(targetPath)) continue;
+                    if (result.Count(p => !p.Pinned && p.Folder == isFolder) < (isFolder ? folderLimit : fileLimit) && targetPath.Length > 0 && name.Length > 0 && !result.Any(p => p.Target.Equals(targetPath, StringComparison.OrdinalIgnoreCase)))
+                        result.Add(new(name, targetPath, false, isFolder));
+                    if ((!files || result.Count(p => !p.Pinned && !p.Folder) >= fileLimit) &&
+                        (!folders || result.Count(p => !p.Pinned && p.Folder) >= folderLimit)) break;
                 }
                 catch (Exception ex) { Log.Write(ex); }
                 finally { Release(target); Release(link); Release(entry); }
@@ -160,7 +181,8 @@ internal sealed partial class DockWindow
     }
     private void AddExplorerLocations(MenuFlyout menu, DockItem? item = null)
     {
-        var locations = ShellService.ExplorerLocations();
+        var locations = ShellService.ExplorerLocations(item?.ShowRecentFiles ?? false, item?.ShowRecentFolders ?? true,
+            Math.Clamp(item?.RecentFileLimit ?? 10, 1, 10), Math.Clamp(item?.RecentFolderLimit ?? 10, 1, 10));
         bool expandedCommands = false, submenuBoundaryAdded = false;
         foreach (bool pinned in new[] { true, false }.OrderBy(pinned => (int)(item == null ? AdditionalCommandsVisibility.Submenu : pinned ? item.ExplorerPinnedCommands : item.ExplorerRecentCommands)))
         {
@@ -173,9 +195,17 @@ internal sealed partial class DockWindow
                 menu.Items.Add(new MenuFlyoutSeparator());
                 submenuBoundaryAdded = true;
             }
-            var submenu = new MenuFlyoutSubItem { Text = pinned ? "Pinned" : "Recent", Icon = Glyph(pinned ? "\uE718" : "\uE81C") };
-            foreach (var location in entries)
+            var submenu = new MenuFlyoutSubItem { Text = pinned ? "Pinned" : "Recent items", Icon = Glyph(pinned ? "\uE718" : "\uE81C") };
+            bool grouped = !pinned && item is { ShowRecentFiles: true, ShowRecentFolders: true };
+            bool? previousFolder = null;
+            foreach (var location in entries.OrderBy(p => grouped && p.Folder))
             {
+                if (grouped && previousFolder != location.Folder)
+                {
+                    if (previousFolder.HasValue) submenu.Items.Add(new MenuFlyoutSeparator());
+                    submenu.Items.Add(new MenuFlyoutItem { Text = location.Folder ? "Folders" : "Files", IsEnabled = false });
+                    previousFolder = location.Folder;
+                }
                 var icon = new ImageIcon();
                 var entry = new MenuFlyoutItem { Text = location.Name, Icon = icon };
                 entry.Click += (_, _) => TryAction(() => ShellService.Open(location.Target));
@@ -185,7 +215,8 @@ internal sealed partial class DockWindow
             if (mode == AdditionalCommandsVisibility.MainMenu)
             {
                 expandedCommands = true;
-                menu.Items.Add(new MenuFlyoutItem { Text = submenu.Text, IsEnabled = false });
+                if (!grouped || !entries.Any(p => p.Folder) || !entries.Any(p => !p.Folder))
+                    menu.Items.Add(new MenuFlyoutItem { Text = submenu.Text, IsEnabled = false });
                 var commands = submenu.Items.ToArray(); submenu.Items.Clear();
                 foreach (var command in commands) menu.Items.Add(command);
             }

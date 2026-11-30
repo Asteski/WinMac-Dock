@@ -71,13 +71,15 @@ internal sealed partial class DockWindow
         });
         desktopPeekHook = Native.SetWinEventHook(0x21, 0x22, 0, desktopPeekCallback, 0, 0, 0);
     }
+    private (nint Dock, nint Material, bool KeepVisible)? appliedDesktopVisibility;
     private void ApplyDesktopVisibility()
     {
+        var state = (Handle, materialHandle, Settings.KeepVisibleOnDesktop);
+        if (appliedDesktopVisibility == state) return;
+        appliedDesktopVisibility = state;
         foreach (var window in new[] { Handle, materialHandle })
         {
             if (window == 0) continue;
-            int cloaked = 0; // This option must not cloak the Dock when using Show desktop.
-            Native.DwmSetWindowAttribute(window, 13, ref cloaked, 4); // DWMWA_CLOAK
             Native.ExcludeFromDesktopPeek(window, Settings.KeepVisibleOnDesktop);
             int excluded = Settings.KeepVisibleOnDesktop ? 1 : 0;
             Native.DwmSetWindowAttribute(window, 12, ref excluded, 4);

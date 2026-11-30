@@ -5,8 +5,8 @@
 4 ICON "../../assets/winmac_icon_menu_dark.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION 1,1,0,0
+ PRODUCTVERSION 1,1,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,9 +19,9 @@ BEGIN
    VALUE "FileDescription", "WinMac Dock\0"
    VALUE "CompanyName", "Asteski\0"
    VALUE "LegalCopyright", "Copyright (c) Asteski\0"
-   VALUE "FileVersion", "1.0.0.0\0"
+   VALUE "FileVersion", "1.1.0.0\0"
    VALUE "ProductName", "WinMac Dock\0"
-   VALUE "ProductVersion", "1.0.0\0"
+   VALUE "ProductVersion", "1.1.0 Dev\0"
    VALUE "OriginalFilename", "WinMac.Dock.exe\0"
    VALUE "InternalName", "WinMac.Dock\0"
   END

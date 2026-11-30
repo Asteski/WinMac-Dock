@@ -23,14 +23,14 @@ internal sealed partial class DockWindow
         DockEdge.Right => Math.Abs(cursor.X - (EdgeTriggerBounds.Right + Settings.FloatingGap)) > 8 || cursor.Y < EdgeTriggerBounds.Top || cursor.Y >= EdgeTriggerBounds.Bottom,
         _ => Math.Abs(cursor.Y - (EdgeTriggerBounds.Bottom + Settings.FloatingGap)) > 8 || cursor.X < EdgeTriggerBounds.Left || cursor.X >= EdgeTriggerBounds.Right
     };
-    private bool EvaluateEdgeVisibility(Native.POINT cursor, bool edge, bool fullscreen, bool excluded, bool interacting)
+    private bool EvaluateEdgeVisibility(Native.POINT cursor, bool edge, bool hideForFullscreen, bool interacting)
     {
         if (DisplayHideMode == HideMode.EdgeToggle)
         {
             revealSince = manualHideSince = null;
             if (edgeActivation.Update(edge, ReleasedEdge(cursor), popupCount > 0 || dragging, DateTime.UtcNow, Settings.RevealDelayMs))
             { edgeToggleHidden = !edgeToggleHidden; manuallyHidden = false; }
-            bool shouldHide = edgeToggleHidden || (fullscreen && !interacting && !edge);
+            bool shouldHide = edgeToggleHidden || (hideForFullscreen && !interacting && !edge);
             if (shouldHide)
             {
                 if (visibilitySliding && !hidden) { hideSince = null; return true; }

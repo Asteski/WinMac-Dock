@@ -10,9 +10,13 @@ internal sealed partial class SettingsWindow : Window
     private readonly StackPanel panel = new() { Spacing = 16, Padding = new Thickness(28) };
     private readonly ContentControl content = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly ScrollViewer categoryScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private readonly ContentControl detailBackHost = new() { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TextBlock categoryTitle = new() { FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly TextBlock categoryDescription = new() { TextWrapping = TextWrapping.Wrap, Opacity = .7 };
     private readonly Dictionary<string, StackPanel> categories = new();
+    private readonly Stack<(string Category, Action? OpenDetail)> settingsHistory = new();
+    private Action? detailBackAction;
+    private bool goingBack;
     private string selectedCategory = "General";
     private TextBlock? taskbarStatus;
     internal void SyncTaskbarStatus(string? error)
@@ -30,6 +34,12 @@ internal sealed partial class SettingsWindow : Window
     private bool MultipleDisplays => Native.Monitors().Count > 1;
     private readonly StackPanel displayContext = new() { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16, 4, 20, 4) };
     private readonly TextBlock displayContextName = new() { FontSize = 12, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private TextBlock? alignmentNote;
+    private void UpdateAlignmentNote()
+    {
+        if (alignmentNote != null) alignmentNote.Visibility = dock.Settings.SpanFullWidth && dock.Settings.Items.Any(item => item.Kind == ItemKind.Spacer && item.ExpandSpacer)
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
     private string DisplayScopeText() => $"Applies only to {EditingDisplayLabel}. Saved separately for each display.";
     private void AddDisplayScopeNote()
     {
@@ -63,7 +73,8 @@ internal sealed partial class SettingsWindow : Window
         placementDisplay = identity;
         ShowSettings();
     }
-    private void AddAppearanceColor(string label, string current, Action<string> changed)
+    private void AddAppearanceColor(string label, string current, Action<string> changed) => panel.Children.Add(SettingRow(label, AppearanceColorControl(label, current, changed)));
+    private FrameworkElement AppearanceColorControl(string label, string current, Action<string> changed)
     {
         var input = new TextBox { Text = current, PlaceholderText = "Automatic (or #RRGGBB)", MaxLength = 7 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(input, label);
@@ -98,7 +109,7 @@ internal sealed partial class SettingsWindow : Window
         var controls = new StackPanel { Width = 220, Spacing = 4 };
         controls.Children.Add(input);
         controls.Children.Add(buttons);
-        panel.Children.Add(SettingRow(label, controls));
+        return controls;
     }
     private SettingsEditSnapshot? editSnapshot;
     private readonly Button apply = new() { Content = "Apply", Width = 84, IsEnabled = false };
@@ -189,17 +200,36 @@ internal sealed partial class SettingsWindow : Window
         nav.SelectionChanged += (_, args) =>
         {
             if (args.SelectedItem is not NavigationViewItem { Tag: string category }) return;
+            if (!goingBack && category != selectedCategory)
+            {
+                Action? reopen = categoryScroll.Content is StackPanel detail && itemDetails.TryGetValue(detail, out var item) ? item.Open : null;
+                settingsHistory.Push((selectedCategory, reopen));
+            }
             selectedCategory = category;
             ShowCategory(category);
         };
         var page = new Grid(); page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var pageHeader = new StackPanel { Spacing = 8, Padding = new Thickness(28, 28, 28, 16) }; pageHeader.Children.Add(categoryTitle); pageHeader.Children.Add(categoryDescription);
+        var pageHeader = new StackPanel { Spacing = 8, Padding = new Thickness(28, 28, 28, 16) }; pageHeader.Children.Add(categoryTitle); pageHeader.Children.Add(categoryDescription); pageHeader.Children.Add(detailBackHost);
         Grid.SetRow(categoryScroll, 1); page.Children.Add(pageHeader); page.Children.Add(categoryScroll);
         content.Content = page;
         var root = new Grid(); root.RowDefinitions.Add(new() { Height = GridLength.Auto }); root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) }); root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var focusSearch = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.F, Modifiers = Windows.System.VirtualKeyModifiers.Control };
         focusSearch.Invoked += (_, args) => { settingsSearch?.Focus(FocusState.Keyboard); args.Handled = true; };
         root.KeyboardAccelerators.Add(focusSearch);
+        var backKey = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.Left, Modifiers = Windows.System.VirtualKeyModifiers.Menu };
+        backKey.Invoked += (_, args) =>
+        {
+            if (detailBackAction != null) { args.Handled = true; detailBackAction(); return; }
+            if (!settingsHistory.TryPop(out var previous)) return;
+            var node = nav.MenuItems.OfType<NavigationViewItem>().SelectMany(parent => new[] { parent }.Concat(parent.MenuItems.OfType<NavigationViewItem>()))
+                .FirstOrDefault(candidate => Equals(candidate.Tag, previous.Category));
+            if (node == null) return;
+            args.Handled = true;
+            goingBack = true;
+            try { nav.SelectedItem = node; previous.OpenDetail?.Invoke(); }
+            finally { goingBack = false; }
+        };
+        root.KeyboardAccelerators.Add(backKey);
         root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         var displayGlyph = DockWindow.Glyph("\uE7F4");
         displayGlyph.FontSize = 14;
@@ -356,6 +386,10 @@ internal sealed partial class SettingsWindow : Window
         var alignmentLabels = Placement.Edge is DockEdge.Bottom or DockEdge.Top ? new[] { "Left", "Center", "Right" } : new[] { "Top", "Center", "Bottom" };
         var alignment = AddRow("Dock alignment", new ComboBox { ItemsSource = alignmentLabels, SelectedIndex = (int)Placement.Alignment });
         AddDisplayScopeNote();
+        alignmentNote = new TextBlock { Text = "Alignment is ignored while the Dock spans the full screen edge with an expanded spacer.", Foreground = new SolidColorBrush(Microsoft.UI.Colors.Orange) };
+        AddSettingDescription((Grid)panel.Children[^1], alignmentNote);
+        alignmentNote.Opacity = 1;
+        UpdateAlignmentNote();
         dockAlignment = alignment;
         alignment.SelectionChanged += (_, _) => { if (alignment.SelectedIndex >= 0 && Placement.Alignment != (DockAlignment)alignment.SelectedIndex) { Placement.Alignment = (DockAlignment)alignment.SelectedIndex; PreviewSettings(); } };
         panel.Children.Add(new TextBlock { Text = "Inner dock margins (physical pixels)", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -365,6 +399,15 @@ internal sealed partial class SettingsWindow : Window
         AddToggle("Activate dock through screen-edge gap", dock.Settings.ActivateThroughScreenEdgeGap, value => { dock.Settings.ActivateThroughScreenEdgeGap = value; PreviewSettings(); });
         AddSlider("Gap from screen edge", dock.Settings.FloatingGap, value => { dock.Settings.FloatingGap = value; PreviewSettings(); }, minimum: -12, maximum: 12);
         AddToggle("Enable rounded corners", dock.Settings.RoundedCorners, value => { dock.Settings.RoundedCorners = value; PreviewSettings(); });
+        AddToggle("Focus newly launched windows", dock.Settings.FocusLaunchedWindows, value => { dock.Settings.FocusLaunchedWindows = value; PreviewSettings(); });
+        AddToggle("Prevent double-clicks from launching multiple windows", dock.Settings.PreventDoubleLaunch, value => { dock.Settings.PreventDoubleLaunch = value; PreviewSettings(); });
+        var middle = AddRow("Middle mouse button", new ComboBox { ItemsSource = new[] { "Close window", "Open new window" }, SelectedIndex = dock.Settings.DefaultClickActions.Middle switch { DockClickAction.Close => 0, DockClickAction.Open => 1, _ => -1 } });
+        middle.SelectionChanged += (_, _) => { if (middle.SelectedIndex >= 0) { dock.Settings.DefaultClickActions.Middle = middle.SelectedIndex == 1 ? DockClickAction.Open : DockClickAction.Close; PreviewSettings(); } };
+        var wheel = AddRow("Mouse wheel action", new ComboBox { ItemsSource = new[] { "None", "Cycle app windows", "Change app volume", "Change global volume", "Switch virtual desktop", "Change monitor brightness" }, SelectedIndex = (int)dock.Settings.WheelAction });
+        wheel.SelectionChanged += (_, _) => { if (wheel.SelectedIndex >= 0) { dock.Settings.WheelAction = (DockWheelAction)wheel.SelectedIndex; PreviewSettings(); } };
+        AddToggle("Use wheel action with Ctrl or Alt when Dock needs to be scrolled", dock.Settings.OverrideWheelScrollWithModifier, value => { dock.Settings.OverrideWheelScrollWithModifier = value; PreviewSettings(); });
+        AddToggle("Show dock shadow", dock.Settings.ShowDockShadow, value => { dock.Settings.ShowDockShadow = value; PreviewSettings(); });
+        AddToggle("Show flyout shadows", dock.Settings.ShowFlyoutShadows, value => { dock.Settings.ShowFlyoutShadows = value; PreviewSettings(); });
         AddToggle("Show border around dock", dock.Settings.ShowDockBorder, value => { dock.Settings.ShowDockBorder = value; PreviewSettings(); });
         AddAppearanceColor("Dock border colour", dock.Settings.DockBorderColor, value => dock.Settings.DockBorderColor = value);
         AddPercentSlider("Dock border opacity", dock.Settings.DockBorderOpacity, value => { dock.Settings.DockBorderOpacity = value; PreviewSettings(); });
@@ -373,10 +416,18 @@ internal sealed partial class SettingsWindow : Window
         AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Spans when a window is maximized or when windows together cover the dock edge." });
         AddToggle("Disable rounded corners while spanning", dock.Settings.SquareCornersWhenSpanning, value => { dock.Settings.SquareCornersWhenSpanning = value; PreviewSettings(); });
         AddToggle("Hide leading automatic separator", dock.Settings.HideLeadingAutomaticSeparator, value => { dock.Settings.HideLeadingAutomaticSeparator = value; PreviewSettings(); });
-        AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Hide the divider before the first automatic group when no items are pinned manually." });
+        AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Hide the leading automatic divider and automatic dividers next to spacers." });
         AddToggle("Show icon highlights", dock.Settings.ShowIconHighlights, value => { dock.Settings.ShowIconHighlights = value; PreviewSettings(); });
+        AddToggle("Show icon highlights on hover", dock.Settings.ShowIconHoverHighlights, value => { dock.Settings.ShowIconHoverHighlights = value; PreviewSettings(); });
+        AddToggle("Animate folder flyout opening", dock.Settings.AnimateFolderFlyoutOpening, value => { dock.Settings.AnimateFolderFlyoutOpening = value; PreviewSettings(); });
         AddToggle("Animate folder flyout closing", dock.Settings.AnimateFolderFlyoutClosing, value => { dock.Settings.AnimateFolderFlyoutClosing = value; PreviewSettings(); });
         AddToggle("Show indicators for running apps", dock.Settings.ShowRunningAppIndicators, value => { dock.Settings.ShowRunningAppIndicators = value; PreviewSettings(); });
+        AddToggle("Show indicators for unpinned items", dock.Settings.ShowUnpinnedItemIndicators, value => { dock.Settings.ShowUnpinnedItemIndicators = value; PreviewSettings(); });
+        var unpinnedShape = AddRow("Unpinned indicator shape", new ComboBox { ItemsSource = new[] { "Match item indicators", "Pill", "Circle" }, SelectedIndex = (int?)dock.Settings.UnpinnedIndicatorShape + 1 ?? 0 });
+        unpinnedShape.SelectionChanged += (_, _) => { dock.Settings.UnpinnedIndicatorShape = unpinnedShape.SelectedIndex > 0 ? (ItemIndicatorShape)(unpinnedShape.SelectedIndex - 1) : null; PreviewSettings(); };
+        var unpinnedSize = AddRow("Unpinned indicator size", new ComboBox { ItemsSource = new[] { "Match item indicators", "Small", "Medium", "Large" }, SelectedIndex = (int?)dock.Settings.UnpinnedIndicatorSize + 1 ?? 0 });
+        unpinnedSize.SelectionChanged += (_, _) => { dock.Settings.UnpinnedIndicatorSize = unpinnedSize.SelectedIndex > 0 ? (IndicatorPillSize)(unpinnedSize.SelectedIndex - 1) : null; PreviewSettings(); };
+        AddAppearanceColor("Unpinned indicator colour", dock.Settings.UnpinnedIndicatorColor, value => dock.Settings.UnpinnedIndicatorColor = value);
         AddToggle("Show indicators for grouped windows", dock.Settings.ShowGroupedWindowIndicators, value => { dock.Settings.ShowGroupedWindowIndicators = value; PreviewSettings(); });
         var itemShape = AddRow("Item indicator shape", new ComboBox { ItemsSource = new[] { "Pill", "Circle" }, SelectedIndex = (int)dock.Settings.ItemIndicatorShape });
         itemShape.SelectionChanged += (_, _) => { if (itemShape.SelectedIndex >= 0) { dock.Settings.ItemIndicatorShape = (ItemIndicatorShape)itemShape.SelectedIndex; PreviewSettings(); } };
@@ -433,7 +484,7 @@ internal sealed partial class SettingsWindow : Window
         AddToggle("Disable app attention animations", dock.Settings.PreventAttentionBlinking, value => { dock.Settings.PreventAttentionBlinking = value; PreviewSettings(); });
         AddToggle("Animate dock on startup", dock.Settings.AnimateDockOnStartup, value => { dock.Settings.AnimateDockOnStartup = value; UpdateApplyState(); });
         AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Slide the dock in from the screen edge when it starts visible. Respects animation settings." });
-        var attentionAnimation = AddRow("App attention animation", new ComboBox { ItemsSource = new[] { "Blink", "Bounce" }, SelectedIndex = (int)dock.Settings.AttentionAnimation });
+        var attentionAnimation = AddRow("App attention animation", new ComboBox { ItemsSource = new[] { "Blink", "Bounce", "Pulse" }, SelectedIndex = (int)dock.Settings.AttentionAnimation });
         attentionAnimation.SelectionChanged += (_, _) => { if (attentionAnimation.SelectedIndex >= 0) { dock.Settings.AttentionAnimation = (AttentionAnimation)attentionAnimation.SelectedIndex; PreviewSettings(); } };
         AddToggle("Keep dock visible when peeking at the desktop", dock.Settings.KeepVisibleOnDesktop, value => { dock.Settings.KeepVisibleOnDesktop = value; PreviewSettings(); });
         AddToggle("Show dock when an app needs attention", dock.Settings.ShowDockForAttention, value => { dock.Settings.ShowDockForAttention = value; PreviewSettings(); });
@@ -443,10 +494,18 @@ internal sealed partial class SettingsWindow : Window
         AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Controls how the screen edge reveals a manually hidden dock, except in Toggle at screen edge mode." });
         AddNumber("Temporary overlay hide delay (ms)", dock.Settings.ManualOverlayHideDelayMs, 0, 5000, value => { dock.Settings.ManualOverlayHideDelayMs = value; PreviewSettings(); });
         AddToggle("Use the entire screen edge to reveal or hide the dock", dock.Settings.FullScreenEdgeTrigger, value => { dock.Settings.FullScreenEdgeTrigger = value; PreviewSettings(); });
-        AddToggle("Hide immediately for fullscreen applications", dock.Settings.HideImmediatelyForFullscreen, value => { dock.Settings.HideImmediatelyForFullscreen = value; PreviewSettings(); });
-        AddToggle("Allow dock above fullscreen applications", dock.Settings.AllowDockAboveFullscreen, value => { dock.Settings.AllowDockAboveFullscreen = value; PreviewSettings(); });
-        AddToggle("Hide immediately when an allowed fullscreen app becomes active", dock.Settings.HideImmediatelyForAllowedFullscreen, value => { dock.Settings.HideImmediatelyForAllowedFullscreen = value; PreviewSettings(); });
-        AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Hides without a delay or animation when an allowed fullscreen app becomes active. You can still reveal the dock by shortcut or screen edge; normal hide delays apply after revealing it." });
+        var fullscreenMode = AddRow("Dock behaviour in full screen", new ComboBox
+        {
+            ItemsSource = new[] { "Follow normal visibility", "Hide until revealed", "Keep behind apps" },
+            SelectedIndex = (int)dock.Settings.FullscreenMode
+        });
+        fullscreenMode.SelectionChanged += (_, _) =>
+        {
+            if (fullscreenMode.SelectedIndex < 0) return;
+            dock.Settings.FullscreenMode = (FullscreenBehavior)fullscreenMode.SelectedIndex;
+            PreviewSettings();
+        };
+        AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Hide until revealed lets you bring the dock back with the screen edge or dock shortcut." });
         var fullscreenExclusions = new Button { Content = "Fullscreen exclusions\u2026", Tag = "FullscreenExclusions", HorizontalAlignment = HorizontalAlignment.Stretch };
         fullscreenExclusions.Click += async (_, _) => await EditFullscreenExclusions(); panel.Children.Add(fullscreenExclusions);
         var monitors = Native.Monitors();
@@ -493,6 +552,9 @@ internal sealed partial class SettingsWindow : Window
         };
         AddToggle("Combine dock icons with running applications", dock.Settings.CombinePinnedIconsWithRunningApplications, value => { dock.Settings.CombinePinnedIconsWithRunningApplications = value; PreviewSettings(); });
         AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "When Combine pinned and running apps is off, pinned icons remain launchers and open windows appear in the running section." });
+        var launcherIndicators = AddRow("Pinned launcher indicators", new ComboBox { ItemsSource = new[] { "None", "Item indicator", "Group count", "Both" }, SelectedIndex = (int)dock.Settings.PinnedLauncherIndicators });
+        launcherIndicators.SelectionChanged += (_, _) => { if (launcherIndicators.SelectedIndex >= 0) { dock.Settings.PinnedLauncherIndicators = (SeparatePinnedIndicators)launcherIndicators.SelectedIndex; PreviewSettings(); } };
+        AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Shown on pinned apps when pinned and running apps are separate. Group counts appear for two or more windows." });
         var groupedClick = AddRow("When clicking an app with multiple windows", new ComboBox { ItemsSource = new[] { "Show window list", "Activate last used window", "Cycle windows" }, SelectedIndex = (int)dock.Settings.GroupedClickBehavior });
         groupedClick.SelectionChanged += (_, _) => { if (groupedClick.SelectedIndex >= 0) { dock.Settings.GroupedClickBehavior = (GroupedClickBehavior)groupedClick.SelectedIndex; PreviewSettings(); } };
         AddToggle("Show items from all virtual desktops", dock.Settings.ShowItemsFromAllVirtualDesktops, value => { dock.Settings.ShowItemsFromAllVirtualDesktops = value; PreviewSettings(); });
@@ -501,11 +563,14 @@ internal sealed partial class SettingsWindow : Window
         bridgeHint.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "Showing the dock in Task View requires Windhawk and the " });
         bridgeHint.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "WinMac Dock Task View Bridge", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         bridgeHint.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = " mod. " });
-        var bridgeStatus = dock.TaskViewBridgeStatus();
-        var statusRun = bridgeStatus.ColorResource == null ? new Microsoft.UI.Xaml.Documents.Run()
-            : (Microsoft.UI.Xaml.Documents.Run)Microsoft.UI.Xaml.Markup.XamlReader.Load("<Run xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Foreground='{ThemeResource " + bridgeStatus.ColorResource + "}'/>");
-        statusRun.Text = bridgeStatus.Text;
-        bridgeHint.Inlines.Add(statusRun);
+        static Microsoft.UI.Xaml.Documents.Run StatusRun((string Text, string? ColorResource) status)
+        {
+            var run = status.ColorResource == null ? new Microsoft.UI.Xaml.Documents.Run()
+                : (Microsoft.UI.Xaml.Documents.Run)Microsoft.UI.Xaml.Markup.XamlReader.Load("<Run xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Foreground='{ThemeResource " + status.ColorResource + "}'/>");
+            run.Text = status.Text;
+            return run;
+        }
+        bridgeHint.Inlines.Add(StatusRun(dock.TaskViewBridgeStatus()));
         AddSettingDescription((Grid)panel.Children[^1], bridgeHint);
         AddToggle("Show icon labels", dock.Settings.ShowIconLabels, value => { dock.Settings.ShowIconLabels = value; PreviewSettings(); });
         AddToggle("Show file extensions", dock.Settings.ShowFileExtensionsInTooltips, value => { dock.Settings.ShowFileExtensionsInTooltips = value; PreviewSettings(); });
@@ -521,6 +586,27 @@ internal sealed partial class SettingsWindow : Window
         AddNumber("Click animation duration (ms)", dock.Settings.RunningClickAnimationMs, 50, 2000, value => { dock.Settings.RunningClickAnimationMs = value; PreviewSettings(); });
         AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "Controls the click pulse for running apps and the Start button." });
         AddNumber("Launch and attention bounce duration (ms)", dock.Settings.LaunchBounceMs, 100, 2000, value => { dock.Settings.LaunchBounceMs = value; PreviewSettings(); });
+        var minimizeEffect = AddRow("Minimize animation", new ComboBox { ItemsSource = new[] { "Default", "Genie" }, SelectedIndex = dock.Settings.UseGenieMinimizeAnimation ? 1 : 0 });
+        minimizeEffect.SelectionChanged += (_, _) => { dock.Settings.UseGenieMinimizeAnimation = minimizeEffect.SelectedIndex == 1; PreviewSettings(); };
+        var genieHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        genieHint.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "Using the Genie animation requires Windhawk and the " });
+        genieHint.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "MacOS Minimize Animation", FontWeight = Microsoft.UI.Text.FontWeights.Bold });
+        genieHint.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = " mod. " });
+        var lastGenieStatus = dock.GenieStatus();
+        genieHint.Inlines.Add(StatusRun(lastGenieStatus));
+        void RefreshGenieStatus()
+        {
+            var current = dock.GenieStatus();
+            if (current == lastGenieStatus) return;
+            genieHint.Inlines.RemoveAt(genieHint.Inlines.Count - 1);
+            genieHint.Inlines.Add(StatusRun(current));
+            lastGenieStatus = current;
+        }
+        var genieStatusTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        genieStatusTimer.Tick += (_, _) => RefreshGenieStatus();
+        genieHint.Loaded += (_, _) => { RefreshGenieStatus(); genieStatusTimer.Start(); };
+        genieHint.Unloaded += (_, _) => genieStatusTimer.Stop();
+        AddSettingDescription((Grid)panel.Children[^1], genieHint);
         AddNumber("Automatic hide delay (ms)", dock.Settings.HideDelayMs, 0, 5000, value => { dock.Settings.HideDelayMs = value; PreviewSettings(); });
         AddNumber("Edge reveal delay (ms)", dock.Settings.RevealDelayMs, 0, 2000, value => { dock.Settings.RevealDelayMs = value; PreviewSettings(); });
         var magnification = AddToggle("Enable magnification", LayoutMagnificationEnabled, value => { LayoutMagnificationEnabled = value; PreviewMotionSettings(); });
@@ -530,6 +616,7 @@ internal sealed partial class SettingsWindow : Window
         magnificationRow.Opacity = dock.Settings.ReduceMotion ? .5 : 1;
         AddToggle("Follow Windows animation settings", dock.Settings.FollowWindowsAnimations, value => { dock.Settings.FollowWindowsAnimations = value; PreviewMotionSettings(); });
         AddToggle("Disable animations", dock.Settings.ReduceMotion, value => { dock.Settings.ReduceMotion = value; magnification.IsEnabled = !value; magnificationRow.Opacity = value ? .5 : 1; PreviewMotionSettings(); });
+        AddToggle("Use Explorer delete confirmations", dock.Settings.ConfirmContextMenuDelete, value => { dock.Settings.ConfirmContextMenuDelete = value; PreviewSettings(); });
         AddToggle("Show Dock settings in item context menus", dock.Settings.ShowDockSettingsInItemMenus, value => { dock.Settings.ShowDockSettingsInItemMenus = value; PreviewSettings(); });
         AddSettingDescription((Grid)panel.Children[^1], new TextBlock { Text = "When enabled, hold Alt and right-click the dock to show Exit in the dock menu." });
         AddToggle("Use a keyboard shortcut to show or hide the dock", dock.Settings.HotkeyEnabled, value => { dock.Settings.HotkeyEnabled = value; PreviewSettings(); });
@@ -570,9 +657,9 @@ internal sealed partial class SettingsWindow : Window
             ["Appearance"] = "Theme, size, background material, and visual indicators.",
             ["Positioning"] = "Where the dock appears and how it fits the display.",
             ["Visibility"] = "Visibility, windows, and workspace behaviour.",
-            ["Effects"] = "Control screen-edge spanning and automatic separators.",
+            ["Effects"] = "Customize visual effects and animations throughout the dock.",
             ["Exclusions"] = "Choose which running windows are hidden from the dock.",
-            ["Advanced"] = "Motion and interaction tuning."
+            ["Advanced"] = "Configure taskbar visibility, context menus, and item interactions."
         };
         foreach (var (name, pageDescription) in descriptions)
         {
@@ -588,14 +675,7 @@ internal sealed partial class SettingsWindow : Window
             var key = (category, title);
             if (sections.TryGetValue(key, out var existing)) return existing;
             var body = new StackPanel { Padding = new Thickness(20, 0, 20, 0) };
-            var card = new Border
-            {
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = body
-            };
-            var heading = new TextBlock { Tag = title, Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-            var group = SettingsGroup(heading, card, description);
+            var group = CreateSettingsSection(title, body, out var card, description);
             categories[category].Children.Add(group);
             sectionCards[body] = card;
             sectionGroups[body] = group;
@@ -609,20 +689,20 @@ internal sealed partial class SettingsWindow : Window
             if (text == "Animate dock on startup")
                 return ("Effects", "Startup", "Choose how the dock appears when the app starts.");
             if (text is "Hide Windows taskbar" or "Hide Windows taskbar status")
-                return ("Effects", "Windows taskbar", "Choose whether to hide the Windows taskbar while the dock is running.");
+                return ("Advanced", "Windows taskbar", "Choose whether to hide the Windows taskbar while the dock is running.");
             if (text is "Activate dock through screen-edge gap" or "Gap from screen edge")
                 return ("Effects", "Screen-edge gap", "Choose the dock gap and whether clicks pass through it.");
-            if (text == "Follow Windows animation settings") return ("Advanced", "Motion", "Fine-tune hover and launch animation timing.");
+            if (text == "Follow Windows animation settings") return ("Effects", "Motion", "Fine-tune hover and launch animation timing.");
             if (text.StartsWith("Hold Shift to drag items outside", StringComparison.OrdinalIgnoreCase)) return ("Advanced", "Items", "Choose how dock items can be moved and removed.");
-            if (text is "Hide immediately for fullscreen applications" or "FullscreenExclusions" or "Allow dock above fullscreen applications" or "Hide immediately when an allowed fullscreen app becomes active")
+            if (text is "Dock behaviour in full screen" or "FullscreenExclusions")
                 return ("Exclusions", "Fullscreen", "Choose how the dock behaves around fullscreen apps.");
             if (text is "Mouse reveal behaviour" or "Temporary overlay hide delay (ms)" or "Edge reveal delay (ms)"
                 or "Use the entire screen edge to reveal or hide the dock")
                 return ("Visibility", "Mouse reveal", "Choose how the pointer reveals the dock at the screen edge.");
             if (text is "Disable app attention animations" or "App attention animation")
                 return ("Effects", "App attention", "Choose how apps animate when they need your attention.");
-            if (text == "Animate folder flyout closing")
-                return ("Effects", "Folder flyouts", "Controls the closing animation for Grid and List views.");
+            if (text is "Animate folder flyout closing" or "Animate folder flyout opening")
+                return ("Effects", "Folder flyouts", "Choose when Grid and List views animate.");
             if (text == "Show dock when an app needs attention")
                 return ("Visibility", "Dock", "Control when the dock stays visible and how it returns.");
             if (text is "Show window thumbnails" or "Show app badges on window thumbnails" or "Window thumbnail corners" or "Use Explorer location icons on window thumbnails")
@@ -634,25 +714,29 @@ internal sealed partial class SettingsWindow : Window
             if (text is "Always run as administrator" or "Restart WinMac Dock as administrator" || text.StartsWith("Applies after restarting the dock.", StringComparison.Ordinal)) return ("General", "Permissions", "Choose the permissions the dock requests when it starts.");
             if (text == "Installed version") return ("General", "Version & updates", "");
             if (text is "Show tray icon" or "Tray icon style" or "Toggle dock visibility with a single click" or "Run at startup") return ("General", "Startup & tray", "Choose how the dock starts and whether it appears in the notification area.");
-            if (text.StartsWith("Click animation duration", StringComparison.OrdinalIgnoreCase) || text.StartsWith("Launch and attention bounce", StringComparison.OrdinalIgnoreCase)) return ("Advanced", "Motion", "Fine-tune hover and launch animation timing.");
-            if (text.StartsWith("Hover magnification", StringComparison.OrdinalIgnoreCase)) return ("Advanced", "Motion", "Fine-tune hover and launch animation timing.");
+            if (text == "Minimize animation" || text.StartsWith("Click animation duration", StringComparison.OrdinalIgnoreCase) || text.StartsWith("Launch and attention bounce", StringComparison.OrdinalIgnoreCase)) return ("Effects", "Motion", "Fine-tune hover and launch animation timing.");
+            if (text.StartsWith("Hover magnification", StringComparison.OrdinalIgnoreCase)) return ("Effects", "Motion", "Fine-tune hover and launch animation timing.");
             if (text.Contains("shortcut", StringComparison.OrdinalIgnoreCase)) return ("General", "Shortcut", "Choose the keyboard shortcut that shows or hides the dock.");
             if (text.Contains("sign-in", StringComparison.OrdinalIgnoreCase) || text.Contains("configuration folder", StringComparison.OrdinalIgnoreCase)) return ("General", "Startup & tray", "Choose how the dock starts and whether it appears in the notification area.");
+            if (text == "Show indicators for unpinned items" || text.StartsWith("Unpinned indicator ", StringComparison.Ordinal)) return ("Effects", "Indicators", "Show running-app indicators on unpinned icons and window thumbnails.");
             if (text == "Pill size" || text.Contains("indicator", StringComparison.OrdinalIgnoreCase)) return ("Appearance", "Indicators", "Configure grouping marks and running-app indicators.");
-            if (text == "Show menu icons") return ("Advanced", "Context menus", "Choose which commands and icons appear in item menus.");
+            if (text is "Show menu icons" or "Use Explorer delete confirmations") return ("Advanced", "Context menus", "Choose which commands and icons appear in item menus.");
             if (text is "Preferred dock icon size" or "Icon size" or "Folder flyout icon size" or "Custom folder flyout icon size" || text == "Show file extensions" || text.Contains("icon label", StringComparison.OrdinalIgnoreCase)) return ("Appearance", "Icons", "Configure icon labels and highlights.");
             if (text.Contains("margin", StringComparison.OrdinalIgnoreCase) || text.Contains("gap", StringComparison.OrdinalIgnoreCase) || text.Contains("Space between", StringComparison.OrdinalIgnoreCase) || text.StartsWith("Negative values", StringComparison.OrdinalIgnoreCase)) return ("Positioning", "Spacing & margins", "Adjust icon spacing, dock gaps, and margins.");
-            if (text is "Show icon highlights" or "Icon highlight style") return ("Appearance", "Icons", "Configure icon labels and highlights.");
+            if (text is "Show icon highlights" or "Show icon highlights on hover" or "Icon highlight style") return ("Appearance", "Icons", "Configure icon labels and highlights.");
+            if (text is "Focus newly launched windows" or "Prevent double-clicks from launching multiple windows") return ("Advanced", "App launches", "Choose how apps and new windows open from the Dock.");
+            if (text is "Middle mouse button" or "Mouse wheel action" or "Use wheel action with Ctrl or Alt when Dock needs to be scrolled") return ("Advanced", "Mouse actions", "Choose how the dock responds to middle-clicks and scrolling.");
+            if (text is "Show dock shadow" or "Show flyout shadows") return ("Advanced", "Shadows", "Choose whether the dock and its flyouts cast shadows. Settings and Properties follow Windows appearance settings.");
             if (text is "Enable rounded corners" or "Show border around dock" or "Dock border colour" or "Dock border opacity") return ("Appearance", "Dock", "Adjust the dock’s corners and border.");
             if (text.Contains("Dock background", StringComparison.OrdinalIgnoreCase) || text.Contains("material", StringComparison.OrdinalIgnoreCase) || text.Contains("opacity", StringComparison.OrdinalIgnoreCase) || text.Contains("tint", StringComparison.OrdinalIgnoreCase)) return ("Appearance", "Theme", "Choose the dock theme, background effect, and transparency.");
-            if (text == "Hide leading automatic separator") return ("Effects", "Separators", "Control the divider before the first automatic item group.");
+            if (text == "Hide leading automatic separator") return ("Advanced", "Separators", "Control the divider between pinned and automatic items.");
             if (text.Equals("Span the full screen edge", StringComparison.OrdinalIgnoreCase) || text.Contains("Span only for maximized windows or full edge coverage", StringComparison.OrdinalIgnoreCase) || text.Contains("while spanning", StringComparison.OrdinalIgnoreCase)) return ("Effects", "Screen-edge spanning", "Choose when the dock fills the screen edge and how its corners look while spanning.");
             if (text == "Appearance") return ("Appearance", "Theme", "Choose the dock theme, background effect, and transparency.");
             if (text.Contains("position", StringComparison.OrdinalIgnoreCase) || text.Contains("alignment", StringComparison.OrdinalIgnoreCase) || text.Contains("margin", StringComparison.OrdinalIgnoreCase) || text.Contains("gap", StringComparison.OrdinalIgnoreCase) || text.Contains("Display", StringComparison.OrdinalIgnoreCase) || text.Contains("Space between", StringComparison.OrdinalIgnoreCase)) return ("Positioning", text.Contains("margin", StringComparison.OrdinalIgnoreCase) ? "Spacing & margins" : "Placement", "Choose the dock edge, alignment, and display.");
             if (text.Contains("fullscreen", StringComparison.OrdinalIgnoreCase) || text.Contains("Visibility", StringComparison.OrdinalIgnoreCase) || text.Contains("hide", StringComparison.OrdinalIgnoreCase) || text.Contains("reveal", StringComparison.OrdinalIgnoreCase) || text.Contains("Task View", StringComparison.OrdinalIgnoreCase) || text.Contains("attention", StringComparison.OrdinalIgnoreCase) || text.Contains("taskbar", StringComparison.OrdinalIgnoreCase)) return ("Visibility", "Dock", "Control when the dock stays visible and how it returns.");
             if (text.Contains("minimiz", StringComparison.OrdinalIgnoreCase) || text.Contains("window", StringComparison.OrdinalIgnoreCase) || text.Contains("virtual desktop", StringComparison.OrdinalIgnoreCase) || text.Contains("Group windows", StringComparison.OrdinalIgnoreCase) || text.Contains("Combine dock", StringComparison.OrdinalIgnoreCase)) return ("Visibility", "Windows & tasks", "Set how running windows appear and interact with the dock.");
             if (text.Contains("Show Dock settings in item context menus", StringComparison.OrdinalIgnoreCase)) return ("Advanced", "Context menus", "Choose which commands appear in item menus.");
-            if (text.Contains("magnif", StringComparison.OrdinalIgnoreCase) || text.Contains("animation", StringComparison.OrdinalIgnoreCase) || text.Contains("motion", StringComparison.OrdinalIgnoreCase)) return ("Advanced", "Motion", "Fine-tune hover and launch animation timing.");
+            if (text.Contains("magnif", StringComparison.OrdinalIgnoreCase) || text.Contains("animation", StringComparison.OrdinalIgnoreCase) || text.Contains("motion", StringComparison.OrdinalIgnoreCase)) return ("Effects", "Motion", "Fine-tune hover and launch animation timing.");
             return (currentCategory, currentSection, "");
         }
 
@@ -665,9 +749,10 @@ internal sealed partial class SettingsWindow : Window
         Section("Visibility", "Mouse reveal", "Choose how the pointer reveals the dock at the screen edge.");
         Section("Visibility", "Windows & tasks", "Choose which window items appear and how they behave.");
         Section("Visibility", "Desktop & Task View", "Choose where the dock appears across desktops and Task View.");
-        Section("Advanced", "Motion", "Fine-tune hover and launch animation timing.");
-        Section("Advanced", "Context menus", "Choose which commands and icons appear in item menus.");
+        Section("Effects", "Motion", "Fine-tune hover and launch animation timing.");
+        var orderSection = Section("Advanced", "Items order", "Drag groups to change their order after pinned items.");
         Section("Advanced", "Items", "Choose how dock items can be moved and removed.");
+        Section("Advanced", "Context menus", "Choose which commands and icons appear in item menus.");
         Section("Exclusions", "Fullscreen", "Choose how the dock behaves around fullscreen apps.");
         panel.Children.RemoveAt(0); panel.Children.RemoveAt(0);
         var category = "General"; var section = "Startup & tray"; var description = "Choose how the dock starts and whether it appears in the notification area.";
@@ -686,9 +771,9 @@ internal sealed partial class SettingsWindow : Window
                 content.Margin = new Thickness(content.Margin.Left, content.Margin.Top + 8, content.Margin.Right, content.Margin.Bottom + 8);
             body.Children.Add(child);
         }
-        AddAutomaticItemOrder(Section("Advanced", "Automatic item order", "Drag groups to change their order after pinned items."));
+        AddAutomaticItemOrder(orderSection);
         var exclusions = Section("Exclusions", "Process exclusion list",
-            "A window is hidden if any rule matches, ignoring case. Pinned shortcuts stay visible.");
+            "Hide running apps and their windows from the Dock. Any matching rule applies, regardless of case. Pinned shortcuts stay visible.");
         var rules = dock.Settings.Exclusions;
         AddExclusionList("Window title", "Example: Downloads; *Setup*", rules.WindowTitles, values => rules.WindowTitles = values);
         AddExclusionList("Process name", "Example: notepad.exe; helper*.exe", rules.ProcessNames, values => rules.ProcessNames = values);
@@ -730,6 +815,7 @@ internal sealed partial class SettingsWindow : Window
                     body.Children.Insert(body.Children.IndexOf(anchor) + 1, row);
                 }
                 MoveAfter("Icon highlight style", "Show icon highlights");
+                MoveAfter("Show icon highlights on hover", "Icon highlight style");
                 MoveAfter("Show indicators for grouped windows", "Item indicator accent colour");
                 MoveAfter("Keep indicators at icon base", "Automatic item indicator shape");
                 MoveAfter("Square indicators with square corners", "Keep indicators at icon base");
@@ -754,7 +840,7 @@ internal sealed partial class SettingsWindow : Window
                     "Show file extensions", "Show icon labels", "Enable rounded corners",
                     "Show indicators for grouped windows", "Keep indicators at icon base",
                     "Square indicators with square corners", "Show indicators for auto-pinned items", "Use Explorer location icons on window thumbnails",
-                    "Hide Windows taskbar", "Group windows of the same application", "Disable animations", "Process name", "Class name",
+                    "Hide Windows taskbar", "Group windows of the same application", "Minimize animation", "Disable animations", "Process name", "Class name",
                     "Keep dock visible when peeking at the desktop", "Show items from all virtual desktops", "Show dock in Task View"
                 };
                 if (!rows.Skip(1).OfType<FrameworkElement>().Any(row => breaks.Contains(row.Tag?.ToString() ?? ""))) continue;
@@ -785,10 +871,26 @@ internal sealed partial class SettingsWindow : Window
             }
         }
     }
+    private static StackPanel CreateSettingsSection(string title, StackPanel body, out Border card, string description = "")
+    {
+        card = new Border
+        {
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = body
+        };
+        var heading = new TextBlock { Tag = title, Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        return SettingsGroup(heading, card, description);
+    }
+
     private void ShowCategory(string category)
     {
         if (ItemSettingsPages.Contains(category)) EnsureItemSettingsPage(category);
         if (!categories.TryGetValue(category, out var selected)) return;
+        detailBackAction = null;
+        detailBackHost.Content = null;
+        detailBackHost.Visibility = Visibility.Collapsed;
+        categoryDescription.Visibility = Visibility.Visible;
         categoryTitle.Text = category;
         categoryDescription.Text = category switch
         {
@@ -796,12 +898,12 @@ internal sealed partial class SettingsWindow : Window
             "Appearance" => "Theme, size, background material, and visual indicators.",
             "Positioning" => "Where the dock appears and how it fits the display.",
             "Visibility" => "Visibility, windows, and workspace behaviour.",
-            "Effects" => "Control screen-edge spanning and automatic separators.",
+            "Effects" => "Customize visual effects and animations throughout the dock.",
             "Exclusions" => "Separate rules with semicolons. Use * for any number of characters and ? for one character.",
             "Modules" => "Customize modules and their behaviour.",
             "Folders" => "Customize pinned folders and their behaviour.",
             "Applications" => "Customize pinned applications and their behaviour.",
-            _ => "Motion and interaction tuning."
+            _ => "Configure taskbar visibility, context menus, and item interactions."
         };
         bool emptyFolders = category == "Folders" && selected.Children.Count == 1 && selected.Children[0] is TextBlock;
         categoryScroll.VerticalContentAlignment = emptyFolders ? VerticalAlignment.Center : VerticalAlignment.Top;
@@ -810,6 +912,7 @@ internal sealed partial class SettingsWindow : Window
     }
     public void SyncDockPosition()
     {
+        UpdateAlignmentNote();
         if (!dock.Settings.ShowOnAllMonitors || !MultipleDisplays) placementDisplay = dock.DisplayIdentity;
         UpdateSettingsTitle();
         if (dockPosition != null && dockPosition.SelectedIndex != Array.IndexOf(DockWindow.PositionChoices, Placement.Edge)) dockPosition.SelectedIndex = Array.IndexOf(DockWindow.PositionChoices, Placement.Edge);
@@ -850,6 +953,7 @@ internal sealed partial class SettingsWindow : Window
             controls.Visibility = dock.Settings.Material == DockMaterial.Default ? Visibility.Collapsed : Visibility.Visible;
             bool plain = dock.Settings.Material == DockMaterial.None;
 
+            status.Visibility = dock.Settings.Material == DockMaterial.Default ? Visibility.Collapsed : Visibility.Visible;
             status.Text = dock.BackdropStatus;
             if (dock.Settings.Material == DockMaterial.Default)
             {

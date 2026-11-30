@@ -9,6 +9,11 @@ internal sealed class TaskTracker : IDisposable
     public IEnumerable<TaskWindow> MostRecentlyUsed(IEnumerable<TaskWindow> windows) => windows.OrderByDescending(w => activationOrder.GetValueOrDefault(w.Handle));
     public event Action? Changed;
     public event Action? ForegroundChanged;
+    public event Action? DesktopSwitchChanged;
+    private nint desktopSwitchPreview;
+    internal nint DesktopSwitchPreview => desktopSwitchPreview;
+    public bool DesktopSwitchVisible => desktopSwitchPreview != 0 && Native.IsWindowVisible(desktopSwitchPreview)
+        && (Native.DwmGetInt(desktopSwitchPreview, 14, out int cloaked, 4) != 0 || cloaked == 0);
     public event Action<nint>? WindowMinimizing;
     private static nint ownTaskWindow;
     public nint OwnTaskWindow { get => ownTaskWindow; set => ownTaskWindow = value; }
@@ -34,6 +39,22 @@ internal sealed class TaskTracker : IDisposable
     {
         callback = (_, evt, hwnd, obj, child, thread, time) =>
         {
+            if (obj == 0 && child == 0 && hwnd != 0)
+            {
+                if (hwnd == desktopSwitchPreview && evt is 0x8001 or 0x8003 or 0x8017)
+                {
+                    desktopSwitchPreview = 0;
+                    DesktopSwitchChanged?.Invoke();
+                }
+                else if (evt is 0x8000 or 0x8002 or 0x8018 && Native.IsDesktopSwitchPreview(hwnd))
+                {
+                    desktopSwitchPreview = hwnd;
+                    if (DesktopSwitchVisible)
+                    {
+                        DesktopSwitchChanged?.Invoke();
+                    }
+                }
+            }
             // Delivered hooks can lag behind a dock-initiated activation, or
             // arrive after a newer foreground transition. Sample current state
             // rather than replacing it with the old event's HWND.
@@ -92,7 +113,8 @@ internal sealed class TaskTracker : IDisposable
         {
             // Shell cloaking on another desktop is allowed in all-desktop mode.
             // App-cloaked windows (such as inactive UWP hosts) remain excluded.
-            if (!includeAll || currentDesktop || (cloaked & 1) != 0) return null;
+            if (!(cls == "ApplicationFrameWindow" && Native.IsIconic(hwnd) && currentDesktop) &&
+                (!includeAll || currentDesktop || (cloaked & 1) != 0)) return null;
         }
         var title = Native.Title(hwnd); if (string.IsNullOrWhiteSpace(title)) return null;
         var identity = ReadIdentity(pid, livePids);

@@ -244,9 +244,18 @@ internal static partial class ShellService
         return await ended.Task.WaitAsync(playbackTimeout);
     }
 
-    public static bool Recycle(nint owner, IEnumerable<string> paths)
+    public static void CopyToClipboard(string path, bool move)
     {
-        var op = new Native.SHFILEOPSTRUCT { Window = owner, Func = 3, From = string.Join('\0', paths) + "\0\0", Flags = 0x40 };
+        var data = new System.Windows.Forms.DataObject();
+        data.SetFileDropList(new System.Collections.Specialized.StringCollection { path });
+        using var effect = new MemoryStream(BitConverter.GetBytes(move ? 2 : 1));
+        data.SetData("Preferred DropEffect", effect);
+        System.Windows.Forms.Clipboard.SetDataObject(data, true);
+    }
+
+    public static bool Recycle(nint owner, IEnumerable<string> paths, bool confirm = true)
+    {
+        var op = new Native.SHFILEOPSTRUCT { Window = owner, Func = 3, From = string.Join('\0', paths) + "\0\0", Flags = (ushort)(0x40 | (confirm ? 0x4000 : 0x10)) };
         var result = Native.SHFileOperation(ref op);
         if (result != 0 && !op.Aborted) throw new IOException($"Windows could not recycle these items (0x{result:X}).");
         return result == 0 && !op.Aborted;

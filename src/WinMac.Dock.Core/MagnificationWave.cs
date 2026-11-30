@@ -5,20 +5,29 @@ public sealed class MagnificationWave
 {
     private readonly double[] starts, widths, targets;
     private readonly bool[] icons;
+    private readonly double[] spacerCapacity;
+    public double TotalSpacerCapacity { get; }
+    public double SpacerContraction(int index, double expansion) => TotalSpacerCapacity > 0
+        ? Math.Min(expansion, TotalSpacerCapacity) * spacerCapacity[index] / TotalSpacerCapacity : 0;
     public double[] Growth { get; }
     public double Length { get; }
     public int Count => widths.Length;
     public double TotalGrowth => Growth.Sum();
 
-    public MagnificationWave(double[] widths, bool[] icons, double spacing)
+    public MagnificationWave(double[] widths, bool[] icons, double spacing, double[]? spacerCapacity = null)
     {
         if (widths.Length != icons.Length || widths.Any(w => !double.IsFinite(w) || w <= 0))
             throw new ArgumentException("Each slot must have a positive width and an icon flag.");
         this.widths = (double[])widths.Clone(); this.icons = (bool[])icons.Clone();
+        this.spacerCapacity = spacerCapacity?.ToArray() ?? new double[Count];
+        if (this.spacerCapacity.Length != Count || this.spacerCapacity.Where((value, i) => !double.IsFinite(value) || value < 0 || value > widths[i]).Any())
+            throw new ArgumentException("Spacer capacity must fit its resting slot.", nameof(spacerCapacity));
+        TotalSpacerCapacity = this.spacerCapacity.Sum();
         starts = new double[widths.Length]; targets = new double[widths.Length]; Growth = new double[widths.Length];
         double length = 0;
         for (int i = 0; i < Count; i++) { starts[i] = length; length += widths[i] + (i + 1 < Count ? (spacing < 0 && !(icons[i] && icons[i + 1]) ? 0 : spacing) : 0); }
         Length = length;
+        for (int i = 0; i < Count; i++) if (this.spacerCapacity[i] > 0) this.icons[i] = false;
     }
 
     public static double Weight(double distanceInSlots, int span)
@@ -75,8 +84,8 @@ public sealed class MagnificationWave
                 for (int i = 0; i < Count; i++) targets[i] *= factor;
                 total = availableExpansion;
             }
-            for (int i = 0; i < Count; i++) before += targets[i] * Math.Clamp((focus - starts[i]) / widths[i], 0, 1);
-            return focus + before - anchor * total;
+            for (int i = 0; i < Count; i++) before += (targets[i] - SpacerContraction(i, total)) * Math.Clamp((focus - starts[i]) / widths[i], 0, 1);
+            return focus + before - anchor * Math.Max(0, total - TotalSpacerCapacity);
         }
         // Invert the target lens. Feeding the previous frame's animated
         // positions back into this calculation would create a hover oscillation.
@@ -126,7 +135,8 @@ public sealed class MagnificationWave
     public double Offset(int index, double anchor, double availableExpansion)
     {
         double before = 0;
-        for (int i = 0; i < index; i++) before += Growth[i];
-        return before + Growth[index] / 2 - anchor * Math.Min(TotalGrowth, availableExpansion);
+        double expansion = Math.Min(TotalGrowth, availableExpansion);
+        for (int i = 0; i < index; i++) before += Growth[i] - SpacerContraction(i, expansion);
+        return before + Growth[index] / 2 - anchor * Math.Max(0, expansion - TotalSpacerCapacity);
     }
 }

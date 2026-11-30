@@ -30,6 +30,7 @@ internal sealed partial class DockWindow
             reconcileTimer.Stop();
             StopRowTransition();
             StopIndicatorAnimations();
+            SuspendAttentionHighlights();
             launchBounces.Clear(); attentionBounces.Clear(); attentionBounceEnds.Clear();
             ResetMagnification();
             StopHoverRendering();

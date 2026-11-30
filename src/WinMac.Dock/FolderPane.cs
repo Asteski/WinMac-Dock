@@ -25,9 +25,11 @@ internal sealed class FolderPane : UserControl, IDisposable
     private CancellationTokenSource? cancellation;
     private readonly string path;
     private string? listingError;
+    internal bool IsFan => item.Folder.View == FolderView.Fan && DockWindow.IsDownloads(item);
+    internal double FanAnchorX { get; private set; }
     private bool ShowHeading => !(item.Folder.HideFolderNameInGrid ?? false);
     private const double HeaderHeight = 63;
-    private const double VerticalInset = 16;
+    private const double VerticalInset = 20;
     private double HeadingHeight => ShowHeading ? HeaderHeight : 0; // Includes the one-DIP divider below the header.
     private readonly Microsoft.UI.Xaml.Controls.Image materialGrain = new() { IsHitTestVisible = false, Stretch = Microsoft.UI.Xaml.Media.Stretch.Fill, Opacity = .5 };
     private (int Width, int Height) grainSize;
@@ -47,7 +49,7 @@ internal sealed class FolderPane : UserControl, IDisposable
     private readonly int gridColumns;
     private readonly double gridWidth;
     private ListViewBase? list;
-    private readonly HashSet<GridViewItem> highlightedContainers = [];
+    private readonly HashSet<SelectorItem> highlightedContainers = [];
     private readonly HashSet<SelectorItem> contextContainers = [];
 
     public FolderPane(DockItem item, DockWindow owner, Action dismiss)
@@ -66,12 +68,9 @@ internal sealed class FolderPane : UserControl, IDisposable
         // The scrollbar track supplies the right inset; do not also reserve
         // another full padding inset beside it.
         Width = gridView ? gridWidth + 16 + 18 : Math.Min(490, owner.AvailablePopupWidth) + 32;
-        double paneHeight = gridView ? Math.Min(owner.AvailableFolderPopupHeight, gridRows * gridCellHeight + 32 + HeaderHeight) : owner.AvailablePopupHeight;
+        double paneHeight = gridView ? Math.Min(owner.AvailableGridPopupHeight, gridRows * gridCellHeight + 2 * VerticalInset + HeadingHeight) : owner.AvailablePopupHeight;
         MaxHeight = paneHeight;
         if (gridView) Height = paneHeight;
-        root.Padding = gridView ? new Thickness(16, 16, 0, 16) : new Thickness(16);
-        // List rows add their own top inset before the icon. Compensate at the viewport edge.
-        double topInset = gridView ? VerticalInset : VerticalInset - 4;
         Scroller = new ScrollViewer
         {
             Content = root,
@@ -79,7 +78,7 @@ internal sealed class FolderPane : UserControl, IDisposable
             VerticalScrollMode = ScrollMode.Enabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
-            MaxHeight = Math.Max(1, paneHeight - HeadingHeight - topInset - VerticalInset)
+            MaxHeight = Math.Max(1, paneHeight - HeadingHeight)
         };
         if (gridView)
         {
@@ -103,17 +102,15 @@ internal sealed class FolderPane : UserControl, IDisposable
             viewer.PointerMoved += (_, e) => { if (e.GetCurrentPoint(viewer).Position.X >= viewer.ActualWidth - 20) ShowScrollbar(); };
             viewer.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => ShowScrollbar()), true);
         }
-        if (gridView)
+        if (IsFan)
         {
-            // Fixed insets must not contribute to the scroll extent.
-            root.Padding = new Thickness(0);
-            Scroller.Margin = new Thickness(16, VerticalInset, 0, VerticalInset);
+            refresh.Tick += async (_, _) => { refresh.Stop(); await Reload(); };
+            return;
         }
         heading.VerticalAlignment = VerticalAlignment.Center; heading.Height = 24; heading.Margin = new Thickness(0, 0, 18, 10);
         heading.Visibility = ShowHeading ? Visibility.Visible : Visibility.Collapsed;
         header.Visibility = heading.Visibility;
-        root.Padding = gridView ? new Thickness(0) : new Thickness(16, 0, 16, 0);
-        if (!gridView) Scroller.Margin = new Thickness(0, topInset, 0, VerticalInset);
+        root.Padding = new Thickness(16, VerticalInset, gridView ? 0 : 16, VerticalInset);
         heading.Margin = new Thickness(0, 0, 8, 0);
         header.Height = 32; header.Margin = new Thickness(20, 15, 16, 15); header.ColumnSpacing = 4;
         header.Visibility = ShowHeading ? Visibility.Visible : Visibility.Collapsed;
@@ -202,23 +199,122 @@ internal sealed class FolderPane : UserControl, IDisposable
         }
         catch (OperationCanceledException) { }
     }
+    private async Task SetOpenDownloadsIcon(Image image)
+    {
+        var icon = await IconService.Load(IconService.PathFor(item),
+            imageFile: !string.IsNullOrEmpty(IconService.CustomPathFor(item)), requestedPixels: IconRaster.Pixels(image.Width, owner.RasterScale));
+        if (!disposed) image.Source = icon;
+    }
+    internal int AnimateFan(FrameworkElement anchor, bool reverse = false)
+    {
+        if (Content is not Canvas canvas) return 0;
+        canvas.UpdateLayout();
+        var source = anchor.TransformToVisual(canvas).TransformPoint(new Windows.Foundation.Point(anchor.ActualWidth / 2, anchor.ActualHeight / 2));
+        foreach (var slot in canvas.Children.OfType<Grid>())
+        {
+            if (slot.Children.FirstOrDefault() is not Button { Content: StackPanel line } || line.Children[1] is not Image icon) continue;
+            var end = icon.TransformToVisual(canvas).TransformPoint(new Windows.Foundation.Point(icon.ActualWidth / 2, icon.ActualHeight / 2));
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(slot, true);
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(slot);
+            var compositor = visual.Compositor;
+            var motion = compositor.CreateVector3KeyFrameAnimation();
+            motion.InsertKeyFrame(0, new System.Numerics.Vector3((float)(source.X - end.X), (float)(source.Y - end.Y), 0));
+            motion.InsertKeyFrame(1, System.Numerics.Vector3.Zero, compositor.CreateCubicBezierEasingFunction(new(.2f, .65f), new(.3f, 1f)));
+            motion.Duration = TimeSpan.FromMilliseconds(200 + 6 * canvas.Children.IndexOf(slot));
+            if (reverse) motion.Direction = Microsoft.UI.Composition.AnimationDirection.Reverse;
+            visual.StartAnimation("Translation", motion);
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0, 0);
+            fade.InsertKeyFrame(.45f, 0);
+            fade.InsertKeyFrame(1, 1);
+            fade.Duration = motion.Duration;
+            fade.Direction = motion.Direction;
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(line.Children[0]).StartAnimation("Opacity", fade);
+        }
+        return 200 + 6 * Math.Max(0, canvas.Children.Count - 1);
+    }
+
+    private void RenderFan()
+    {
+        var rows = item.Folder.Descending ? entries.Take(10).ToArray() : entries.TakeLast(10).ToArray();
+        var openDownloads = new FolderEntry(path, "Open Downloads", true, default, default, "");
+        if (item.Folder.ShowFanOpenDownloads) rows = [openDownloads, .. rows];
+        if (rows.Length == 0)
+        {
+            Width = Height = double.NaN;
+            Content = new TextBlock { Text = listingError ?? "This folder is empty." };
+            return;
+        }
+        double pitch = Math.Min(iconSize + 12, (owner.AvailableFolderPopupHeight - 48) / rows.Length);
+        double size = Math.Min(iconSize, pitch - 2);
+        double bend = pitch * .014 * Math.Pow(rows.Length - 1, 2);
+        double labelWidth = Math.Min(250, owner.AvailablePopupWidth - bend - size - 24);
+        FanAnchorX = labelWidth + 8 + size / 2;
+        Width = labelWidth + 16 + size + bend;
+        Height = rows.Length * pitch + 48;
+        MaxHeight = owner.AvailableFolderPopupHeight;
+        var canvas = new Canvas();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            bool belowDock = owner.PositionEdge == DockEdge.Top;
+            int distance = belowDock ? i : rows.Length - 1 - i;
+            var art = new Image { Width = size, Height = size };
+            var label = new TextBlock { Text = row.DisplayName(owner.Settings.ShowFileExtensionsInTooltips),
+                MaxWidth = labelWidth - 16, TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White) };
+            var caption = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            var shadowHost = new Grid { IsHitTestVisible = false };
+            caption.Children.Add(shadowHost);
+            caption.Children.Add(label);
+            label.Loaded += (_, _) =>
+            {
+                var compositor = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(label).Compositor;
+                var shadow = compositor.CreateDropShadow();
+                shadow.Mask = label.GetAlphaMask();
+                shadow.Color = Microsoft.UI.Colors.Black;
+                shadow.BlurRadius = 3;
+                shadow.Offset = new System.Numerics.Vector3(0, 1.5f, 0);
+                var visual = compositor.CreateSpriteVisual();
+                visual.RelativeSizeAdjustment = System.Numerics.Vector2.One;
+                visual.Shadow = shadow;
+                Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(shadowHost, visual);
+            };
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            line.Children.Add(caption);
+            line.Children.Add(art);
+            var button = new Button { Content = line, Padding = new Thickness(8, 0, 8, 0), BorderThickness = new Thickness(0),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinHeight = 0, MinWidth = 0, ContextFlyout = ReferenceEquals(row, openDownloads) ? null : MakeMenu(row),
+                RenderTransformOrigin = new Windows.Foundation.Point(1, .5),
+                RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = (belowDock ? -1 : 1) * distance * 1.05 } };
+            var slot = new Grid { Width = labelWidth + 16 + size };
+            button.HorizontalAlignment = HorizontalAlignment.Right;
+            slot.Children.Add(button);
+            Canvas.SetLeft(slot, pitch * .014 * distance * distance);
+            Canvas.SetTop(slot, (belowDock ? 0 : 48) + i * pitch);
+            button.Click += (_, _) => { dismiss(); owner.TryAction(() => ShellService.Open(row.Path)); };
+            ShellTooltips.Attach(button, row.Path);
+            canvas.Children.Add(slot);
+            if (ReferenceEquals(row, openDownloads)) _ = SetOpenDownloadsIcon(art);
+            else _ = SetImage(art, row);
+        }
+        Content = canvas;
+    }
+
     private void Render()
     {
+        if (IsFan) { RenderFan(); return; }
         bool compactGrid = item.Folder.View == FolderView.Grid;
         if (compactGrid)
         {
-            root.Padding = new Thickness(0);
             int columns = gridColumns;
             int rows = Math.Max(1, (int)Math.Ceiling(entries.Count / (double)columns));
-            double reservedHeight = HeaderHeight + VerticalInset + VerticalInset;
+            double reservedHeight = HeadingHeight + VerticalInset + VerticalInset;
             int visibleRows = FolderGridLayout.VisibleRows(rows, item.Folder.GridRows,
-                owner.AvailableFolderPopupHeight, reservedHeight, gridCellHeight);
-            // The viewport contains exactly N cells; its insets stay outside
-            // scrolling, so top and bottom offsets both show complete rows.
+                owner.AvailableGridPopupHeight, reservedHeight, gridCellHeight);
             Height = visibleRows * gridCellHeight + reservedHeight;
             MaxHeight = Height;
-            Scroller.Margin = new Thickness(16, VerticalInset, 0, VerticalInset);
-            Scroller.MaxHeight = Height - HeadingHeight - VerticalInset - VerticalInset;
+            Scroller.MaxHeight = Height - HeadingHeight;
         }
         root.Spacing = compactGrid ? 0 : 10;
         heading.Visibility = ShowHeading ? Visibility.Visible : Visibility.Collapsed;
@@ -234,6 +330,8 @@ internal sealed class FolderPane : UserControl, IDisposable
         // Reveal the prepared popup as one surface, without a second entrance
         // animation on its rows after the header has already appeared.
         list.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
+        var cellType = grid ? typeof(GridViewItem) : typeof(ListViewItem);
+        var cellStyle = new Style(cellType);
         if (grid)
         {
             // A GridViewItem adds its own spacing around the 94-DIP template.
@@ -243,15 +341,25 @@ internal sealed class FolderPane : UserControl, IDisposable
             // Bound the grid to its occupied cells; the default items presenter
             // otherwise contributes trailing space to the outer scroll extent.
             list.Height = Math.Ceiling(entries.Count / (double)gridColumns) * gridCellHeight;
-            var cellStyle = new Style(typeof(GridViewItem));
             cellStyle.Setters.Add(new Setter(FrameworkElement.UseLayoutRoundingProperty, false));
             cellStyle.Setters.Add(new Setter(FrameworkElement.WidthProperty, gridCellWidth));
             cellStyle.Setters.Add(new Setter(FrameworkElement.HeightProperty, (double)gridCellHeight));
             cellStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0)));
             cellStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
-            cellStyle.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)XamlReader.Load("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='GridViewItem'><Grid><Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='{TemplateBinding CornerRadius}'/><ContentPresenter Content='{TemplateBinding Content}' ContentTemplate='{TemplateBinding ContentTemplate}' HorizontalContentAlignment='Center' VerticalContentAlignment='Center'/></Grid></ControlTemplate>")));
-            list.ItemContainerStyle = cellStyle;
         }
+        var alignment = grid ? "Center" : "Stretch";
+        cellStyle.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)XamlReader.Load($$"""
+            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="{{cellType.Name}}">
+                <Grid Background="Transparent">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                    <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                        Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{{alignment}}" VerticalContentAlignment="Center"/>
+                    <Border IsHitTestVisible="False" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                </Grid>
+            </ControlTemplate>
+            """)));
+        list.ItemContainerStyle = cellStyle;
         list.Width = compactGrid ? gridWidth : Width - 32;
         ScrollViewer.SetHorizontalScrollMode(list, ScrollMode.Disabled);
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -287,9 +395,9 @@ internal sealed class FolderPane : UserControl, IDisposable
                 }
                 return;
             }
+            if (e.Item is FolderEntry && highlightedContainers.Add(e.ItemContainer)) ConfigureHighlight(e.ItemContainer);
             if (e.Item is FolderEntry row && e.ItemContainer.ContentTemplateRoot is StackPanel panel)
             {
-                if (e.ItemContainer is GridViewItem cell && highlightedContainers.Add(cell)) ConfigureHighlight(cell);
                 if (panel.Children[0] is Microsoft.UI.Xaml.Controls.Image image) { image.Tag = row.Path; _ = SetImage(image, row); }
                 if (contextContainers.Add(e.ItemContainer)) e.ItemContainer.ContextRequested += ShowRowContextMenu;
                 ShellTooltips.Attach(e.ItemContainer, row.Path);
@@ -372,7 +480,7 @@ internal sealed class FolderPane : UserControl, IDisposable
         bodySurface.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(bodyAlpha, bodyShade, bodyShade, bodyShade));
     }
     private void AddPage() { if (list == null) return; foreach (var row in entries.Skip(loaded).Take(100)) list.Items.Add(row); loaded = Math.Min(entries.Count, loaded + 100); }
-    private void ConfigureHighlight(GridViewItem cell)
+    private void ConfigureHighlight(SelectorItem cell)
     {
         bool hovered = false, pressed = false;
         void Update() => ItemHighlight.Apply(cell, owner.Settings, ActualTheme, hovered || pressed || cell.FocusState == FocusState.Keyboard, pressed, alwaysEnabled: true);
@@ -398,7 +506,8 @@ internal sealed class FolderPane : UserControl, IDisposable
         var menu = new MenuFlyout();
         owner.StyleMenu(menu);
         var open = new MenuFlyoutItem { Text = "Open", Icon = DockWindow.Glyph(row.IsFolder ? "\uE8DA" : "\uE8E5") }; open.Click += (_, _) => owner.TryAction(() => ShellService.Open(row.Path)); menu.Items.Add(open);
-        var downloads = new MenuFlyoutItem { Text = DockWindow.IsDownloads(item) ? "Open Downloads folder" : "Open containing folder", Icon = DockWindow.Glyph(DockWindow.IsDownloads(item) ? "\uE838" : "\uED25") };
+        owner.AddFileActions(menu, row.Path);
+        var downloads = new MenuFlyoutItem { Text = DockWindow.IsDownloads(item) ? "Open Downloads" : "Open containing folder", Icon = DockWindow.Glyph(DockWindow.IsDownloads(item) ? "\uE838" : "\uED25") };
         downloads.Click += (_, _) => owner.TryAction(() => ShellService.Open(item.Target));
         menu.Items.Add(downloads);
         var pin = new MenuFlyoutItem { Text = "Pin to dock", Icon = DockWindow.Glyph("\uE718") }; pin.Click += (_, _) => owner.PinFromFolder(ShellService.FromPath(row.Path)); menu.Items.Add(pin); return menu;

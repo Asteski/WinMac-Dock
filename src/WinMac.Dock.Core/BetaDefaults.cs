@@ -36,7 +36,7 @@ public static class BetaDefaults
     {
         item.AdditionalCommands = template.AdditionalCommands;
         item.ExplorerRecentCommands = template.ExplorerRecentCommands; item.ExplorerPinnedCommands = template.ExplorerPinnedCommands;
-        item.CustomIcon = template.CustomIcon; item.DarkModeIcon = template.DarkModeIcon;
+        item.CustomIcon = template.CustomIcon; item.DarkModeIcon = template.DarkModeIcon; item.LinkThemeIcons = template.LinkThemeIcons;
         item.RecycleEmptyIcon = template.RecycleEmptyIcon; item.RecycleFullIcon = template.RecycleFullIcon;
         item.RecycleEmptyDarkIcon = template.RecycleEmptyDarkIcon; item.RecycleFullDarkIcon = template.RecycleFullDarkIcon;
         item.RunAsAdministrator = template.RunAsAdministrator; item.ConfirmRecycleBinEmpty = template.ConfirmRecycleBinEmpty;

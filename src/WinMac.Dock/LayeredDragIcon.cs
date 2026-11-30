@@ -6,15 +6,15 @@ namespace WinMac.Dock;
 // A per-pixel alpha surface: no XAML island, backdrop, border, or input region.
 internal sealed class LayeredDragIcon : IDisposable
 {
-    private nint handle, dc, bitmap, previous;
+    private nint handle, dc, bitmap, previous, bits;
     private readonly int width, height;
     private POINT position;
-    public LayeredDragIcon(byte[] pixels, int width, int height)
+    public LayeredDragIcon(byte[]? pixels, int width, int height)
     {
         this.width = width; this.height = height;
         try
         {
-            if (width <= 0 || height <= 0 || pixels.Length != checked(width * height * 4))
+            if (width <= 0 || height <= 0 || pixels != null && pixels.Length != checked(width * height * 4))
                 throw new ArgumentException("Invalid icon pixel buffer.");
             handle = CreateWindowExW(0x080800A8, "Static", "", 0x88000000, 0, 0, width, height, 0, 0, 0, 0);
             if (handle == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -22,19 +22,28 @@ internal sealed class LayeredDragIcon : IDisposable
             dc = CreateCompatibleDC(0);
             if (dc == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             var info = new BITMAPINFO { Size = 40, Width = width, Height = -height, Planes = 1, Bits = 32 };
-            bitmap = CreateDIBSection(dc, ref info, 0, out var bits, 0, 0);
+            bitmap = CreateDIBSection(dc, ref info, 0, out bits, 0, 0);
             if (bitmap == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             previous = SelectObject(dc, bitmap);
             // RenderTargetBitmap supplies premultiplied BGRA, as required by ULW_ALPHA.
-            Marshal.Copy(pixels, 0, bits, pixels.Length);
+            if (pixels != null) Marshal.Copy(pixels, 0, bits, pixels.Length);
         }
         catch { Dispose(); throw; }
     }
-    public void Show(int x, int y)
+    internal nint WindowHandle => handle;
+    internal nint Pixels => bits;
+    public void Show(int x, int y, nint? behind = null)
     {
         position = new POINT { X = x, Y = y };
         SetOpacity(255);
-        Native.SetWindowPos(handle, -1, x, y, width, height, 0x10 | 0x40);
+        Native.SetWindowPos(handle, behind ?? -1, x, y, width, height, 0x10 | 0x40);
+    }
+    internal void PlaceBetween(nint artwork, nint material)
+    {
+        if (Native.GetWindow(handle, 3) == artwork && (material == 0 || Native.GetWindow(handle, 2) == material)) return;
+        Native.SetWindowPos(handle, artwork, 0, 0, 0, 0, 0x13);
+        if (material != 0 && Native.IsWindow(material))
+            Native.SetWindowPos(material, handle, 0, 0, 0, 0, 0x13);
     }
     public void Hide() => Native.ShowWindow(handle, 0);
     public void SetOpacity(byte opacity)

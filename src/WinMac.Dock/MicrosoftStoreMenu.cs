@@ -32,7 +32,7 @@ internal sealed partial class DockWindow
             var windows = entry.Windows.Select(w => tracker.Describe(w.Handle)).OfType<TaskWindow>().ToArray();
             var target = windows.FirstOrDefault(w => !Native.IsIconic(w.Handle)) ?? windows.FirstOrDefault();
             if (target == null) { LaunchMenuItem(entry.Item); return; }
-            ShellService.Activate(target, !Native.IsIconic(target.Handle));
+            ActivateWithGenie(target, !Native.IsIconic(target.Handle));
             var current = buttons.FirstOrDefault(b => b.Entry.Item.Id == entry.Item.Id);
             if (current.Button != null) PulseActivatedItem(current.Icon);
         });

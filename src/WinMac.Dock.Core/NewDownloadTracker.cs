@@ -62,6 +62,7 @@ public static class DownloadPinLayout
 
     private static AutomaticItemKind AutomaticKind(DockEntry entry)
     {
+        if (entry.Item.Kind == ItemKind.RecycleBin) return AutomaticItemKind.RecycleBin;
         if (!entry.IsPinned) return AutomaticItemKind.Windows;
         if (entry.Item.IsAutoUsbPin) return AutomaticItemKind.ExternalDisks;
         if (!entry.Item.IsDownloadedPin) return AutomaticItemKind.Pinned;
@@ -80,8 +81,9 @@ public static class DownloadPinLayout
     }
 
     public static bool NeedsSeparator(DockEntry? previous, DockEntry entry, bool hideLeading = false) =>
-        previous == null ? !hideLeading && !entry.IsPinned : previous.Item.Kind != ItemKind.Separator
-            && entry.Item.Kind != ItemKind.Separator && AutomaticKind(previous) != AutomaticKind(entry);
+        !hideLeading && previous != null && previous.Item.Kind != ItemKind.Separator
+            && AutomaticKind(previous) == AutomaticItemKind.Pinned
+            && AutomaticKind(entry) != AutomaticItemKind.Pinned;
     public static List<bool> IconFlags(IReadOnlyList<DockEntry> entries, bool hideLeading = false)
     {
         var flags = new List<bool>();

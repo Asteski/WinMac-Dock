@@ -10,12 +10,40 @@ internal sealed class ScreenEdgeGapInput : IDisposable
     private readonly MouseHook callback;
     private nint hook;
     private bool captured;
-    public ScreenEdgeGapInput(Func<Native.POINT, bool> accepts, Action<Native.POINT> clicked)
+    private Action? restore;
+    private Native.POINT down;
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, nuint extra);
+    public ScreenEdgeGapInput(Func<Native.POINT, bool> accepts, Action<Native.POINT> clicked, Func<Native.POINT, Action?>? leftDown = null)
     {
         callback = (code, message, data) =>
         {
             if (code >= 0)
             {
+                if (leftDown != null)
+                {
+                    var point = Marshal.PtrToStructure<Native.POINT>(data);
+                    if (message == 0x0201 && (Marshal.ReadInt32(data, 12) & 1) == 0)
+                    {
+                        restore = leftDown(point);
+                        down = point;
+                        if (restore != null) return 1;
+                    }
+                    else if (restore != null && message == 0x0200 &&
+                        (Math.Abs(point.X - down.X) > System.Windows.Forms.SystemInformation.DragSize.Width / 2 ||
+                         Math.Abs(point.Y - down.Y) > System.Windows.Forms.SystemInformation.DragSize.Height / 2))
+                    {
+                        // Hand a drag back to Explorer as soon as it crosses the drag threshold.
+                        restore = null;
+                        mouse_event(2, 0, 0, 0, 0);
+                    }
+                    else if (restore != null && message == 0x0202)
+                    {
+                        var click = restore;
+                        restore = null;
+                        click();
+                        return 1;
+                    }
+                }
                 if (message == 0x0205)
                 {
                     bool consume = captured || accepts(Marshal.PtrToStructure<Native.POINT>(data));
@@ -45,7 +73,7 @@ internal sealed class ScreenEdgeGapInput : IDisposable
         }
         else if (!enabled && hook != 0)
         {
-            UnhookWindowsHookEx(hook); hook = 0; captured = false;
+            UnhookWindowsHookEx(hook); hook = 0; captured = false; restore = null;
         }
     }
     public void Dispose()

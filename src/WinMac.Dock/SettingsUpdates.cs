@@ -103,7 +103,8 @@ internal sealed partial class SettingsWindow
                 if (installed == null) throw new InvalidOperationException("The installed version is unavailable.");
                 var current = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
                 bool prerelease = DockWindow.DisplayVersion.Contains("-RC", StringComparison.OrdinalIgnoreCase)
-                    || DockWindow.DisplayVersion.Contains("beta", StringComparison.OrdinalIgnoreCase);
+                    || DockWindow.DisplayVersion.Contains("beta", StringComparison.OrdinalIgnoreCase)
+                    || DockWindow.DisplayVersion.Contains("Dev", StringComparison.OrdinalIgnoreCase);
                 string label = latest.Number + (latest.Prerelease ? " (prerelease)" : "");
                 bool available = latest.CompareTo(new DockReleaseVersion(current, prerelease)) > 0;
                 if (available) ShowStatus($"WinMac Dock {label} is available.", 0x974600, 0xFFB366);

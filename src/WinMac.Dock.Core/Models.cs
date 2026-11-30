@@ -7,6 +7,7 @@ public enum ItemKind { Application, File, Folder, RecycleBin, StartMenu, Separat
 public enum AdditionalCommandsVisibility { MainMenu, Submenu, Hidden }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum HideMode { AlwaysVisible, AfterDelay, Maximized, ActiveWindowOverlap, EdgeToggle }
+public enum FullscreenBehavior { FollowVisibility, HideUntilRevealed, KeepBehind }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum ThumbnailCornerStyle { Dynamic, Rounded, Squared }
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -22,9 +23,11 @@ public enum DockEdge { Bottom, Left, Right, Top }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DockAlignment { Start, Center, End }
 [JsonConverter(typeof(FolderViewConverter))]
-public enum FolderView { Grid = 0, List = 2, Menu = 3 }
+public enum FolderView { Grid = 0, List = 2, Menu = 3, Fan = 4 }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum FolderSort { Name, Size, Modified, Created, Type }
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum DockWheelAction { ScrollDock, CycleWindows, AppVolume, GlobalVolume, VirtualDesktop, MonitorBrightness }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum DockClickAction { Default, Nothing, Minimize, Close, BringToFront, BringToFrontOrMinimize, OpenTaskMenu, MinimizeSimilar, RestoreSimilar, CloseSimilar, Open }
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -38,12 +41,13 @@ public enum GroupedClickBehavior { ShowWindowList, ActivateLastUsed, Sequential 
 public enum GroupIndicatorCorner { TopRight, TopLeft, BottomRight, BottomLeft }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum GroupIndicatorShape { Circle, Square, Squircle }
+public enum SeparatePinnedIndicators { None, Item, Group, Both }
 public enum ItemIndicatorShape { Pill, Circle, Squircle, Default } // Default is for automatic pins. Legacy Squircle values migrate to Circle.
 public enum IndicatorPillSize { Small, Medium, Large }
 [JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AttentionAnimation { Blink, HighBounce }
+public enum AttentionAnimation { Blink, HighBounce, TaskbarHighlight }
 [JsonConverter(typeof(JsonStringEnumConverter))]
-public enum AutomaticItemKind { Pinned = 5, ExternalDisks = 0, Downloads, Screenshots, Recordings, Windows }
+public enum AutomaticItemKind { Pinned = 5, ExternalDisks = 0, Downloads, Screenshots, Recordings, Windows, RecycleBin = 6 }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum CapturePinKind { None, Screenshot, Recording }
 
@@ -85,6 +89,7 @@ public sealed record FolderOptions
     public int GridRows { get; set; } = 5;
     public int GridColumns { get; set; } = 5;
     public bool? HideFolderNameInGrid { get; set; } = false;
+    public bool ShowFanOpenDownloads { get; set; } = true;
     public bool ShowDownloadsIconUnderStack { get; set; }
     public bool OpenNewDownloadsAutomatically { get; set; }
     public bool PinNewDownloads { get; set; } = true;
@@ -99,6 +104,10 @@ public sealed record DockItem
     public AdditionalCommandsVisibility EdgeWorkspacesCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public AdditionalCommandsVisibility EdgeProfilesCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public AdditionalCommandsVisibility EdgeFavoritesCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
+    public int RecentFileLimit { get; set; } = 10;
+    public int RecentFolderLimit { get; set; } = 10;
+    public bool ShowRecentFiles { get; set; }
+    public bool ShowRecentFolders { get; set; } = true;
     public AdditionalCommandsVisibility ExplorerRecentCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public AdditionalCommandsVisibility ExplorerPinnedCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -113,6 +122,7 @@ public sealed record DockItem
     public string CustomIcon { get; set; } = "";
     public string ModuleIconStyle { get; set; } = "";
     public bool DisableModuleIconAnimation { get; set; }
+    public bool LinkThemeIcons { get; set; }
     public string DarkModeIcon { get; set; } = "";
     public string RecycleEmptyIcon { get; set; } = "";
     public string RecycleFullIcon { get; set; } = "";
@@ -151,11 +161,20 @@ public sealed record DisplayDockLayout
     public DockAlignment Alignment { get; set; } = DockAlignment.Center;
 }
 
+public sealed record AutomaticPinStyle
+{
+    public ItemIndicatorShape? Shape { get; set; }
+    public IndicatorPillSize? Size { get; set; }
+    public string Colour { get; set; } = "";
+}
+
 public sealed record DockSettings
 {
     public bool KeepVisibleOnDesktop { get; set; } = true;
     public Dictionary<string, DockItem> RememberedItemProperties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int Version { get; set; } = 1;
+    public bool FocusLaunchedWindows { get; set; } = true;
+    public bool PreventDoubleLaunch { get; set; } = true;
     public bool RecycleBinDefaultsUpdated { get; set; }
     public int IconSize { get; set; } = 32;
     public List<AutomaticItemKind> AutomaticItemOrder { get; set; } = DownloadPinLayout.NormalizeOrder(null);
@@ -169,6 +188,7 @@ public sealed record DockSettings
     public int MagnificationMs { get; set; } = 120;
     public int AnimationMs { get; set; } = 300;
     public int RunningClickAnimationMs { get; set; } = 700;
+    public bool UseGenieMinimizeAnimation { get; set; }
     public int LaunchBounceMs { get; set; } = 1140;
     public int HideDelayMs { get; set; } = 500;
     public int ManualOverlayHideDelayMs { get; set; } = 500;
@@ -199,6 +219,20 @@ public sealed record DockSettings
     public bool AlwaysRunAsAdministrator { get; set; }
     public bool ShowTrayIcon { get; set; } = true;
     public bool AllowDockAboveFullscreen { get; set; }
+    // Keep the existing on-disk fields readable by older builds and imports.
+    [JsonIgnore]
+    public FullscreenBehavior FullscreenMode
+    {
+        get => AllowDockAboveFullscreen
+            ? (HideImmediatelyForAllowedFullscreen ? FullscreenBehavior.HideUntilRevealed : FullscreenBehavior.FollowVisibility)
+            : (HideImmediatelyForFullscreen ? FullscreenBehavior.KeepBehind : FullscreenBehavior.FollowVisibility);
+        set
+        {
+            AllowDockAboveFullscreen = value != FullscreenBehavior.KeepBehind;
+            HideImmediatelyForFullscreen = value == FullscreenBehavior.KeepBehind;
+            HideImmediatelyForAllowedFullscreen = value != FullscreenBehavior.FollowVisibility;
+        }
+    }
     public bool HideImmediatelyForAllowedFullscreen { get; set; } = true;
     public bool UseMonochromeTrayIcon { get; set; }
     public TrayIconStyle TrayIconStyle { get; set; }
@@ -248,8 +282,15 @@ public sealed record DockSettings
     public GroupIndicatorShape GroupIndicatorShape { get; set; } = GroupIndicatorShape.Circle;
     public ItemIndicatorShape ItemIndicatorShape { get; set; }
     public bool ShowRunningAppIndicators { get; set; } = true;
+    public bool ConfirmContextMenuDelete { get; set; } = true;
+    public bool ShowUnpinnedItemIndicators { get; set; }
+    public SeparatePinnedIndicators PinnedLauncherIndicators { get; set; }
     public bool ShowGroupedWindowIndicators { get; set; } = true;
     public ItemIndicatorShape? AutomaticItemIndicatorShape { get; set; } = ItemIndicatorShape.Default;
+    public AutomaticPinStyle DownloadIndicator { get; set; } = new();
+    public AutomaticPinStyle ScreenshotIndicator { get; set; } = new();
+    public AutomaticPinStyle RecordingIndicator { get; set; } = new();
+    public AutomaticPinStyle DriveIndicator { get; set; } = new();
     public bool ShowAutomaticPinIndicators { get; set; } = true;
     public IndicatorPillSize PillSize { get; set; } = IndicatorPillSize.Medium;
     public bool SquareGroupIndicatorsWhenUnrounded { get; set; } = true;
@@ -257,6 +298,15 @@ public sealed record DockSettings
     public bool WindowsTaskbarHighlights { get => true; set { } }
     public bool FollowWindowsAnimations { get; set; } = true;
     public bool ShowIconHighlights { get; set; }
+    public bool ShowIconHoverHighlights { get; set; } = true;
+    public bool OverrideWheelScrollWithModifier { get; set; }
+    public DockWheelAction WheelAction { get; set; }
+    public bool ShowDockShadow { get; set; } = true;
+    public bool ShowFlyoutShadows { get; set; } = true;
+    public bool AnimateFolderFlyoutOpening { get; set; } = true;
+    public ItemIndicatorShape? UnpinnedIndicatorShape { get; set; }
+    public IndicatorPillSize? UnpinnedIndicatorSize { get; set; }
+    public string UnpinnedIndicatorColor { get; set; } = "";
     public bool AnimateFolderFlyoutClosing { get; set; }
     public DockHighlightMode HighlightMode { get; set; } = DockHighlightMode.Background;
     public bool ShowIconLabels { get; set; } = true;
@@ -299,12 +349,21 @@ public sealed record DockSettings
         BackgroundStrength = Math.Clamp(BackgroundStrength, 0, 100);
         if (!Enum.IsDefined(TintMode)) TintMode = DockTintMode.Default;
         TintStrength = Math.Clamp(TintStrength, 0, 100);
+        foreach (var style in new[] { DownloadIndicator ??= new(), ScreenshotIndicator ??= new(), RecordingIndicator ??= new(), DriveIndicator ??= new() })
+        {
+            if (style.Shape is not (ItemIndicatorShape.Pill or ItemIndicatorShape.Circle)) style.Shape = null;
+            if (style.Size is { } pinSize && !Enum.IsDefined(pinSize)) style.Size = null;
+            style.Colour = ValidateColor(style.Colour);
+        }
         TintColour = ValidateColor(TintColour);
         if (TintColour.Length == 0) TintColour = "#0078D4";
         DockBorderOpacity = Math.Clamp(DockBorderOpacity, 0, 100);
         ItemIndicatorOpacity = Math.Clamp(ItemIndicatorOpacity, 0, 100);
         DockBorderColor = ValidateColor(DockBorderColor);
         ItemIndicatorColor = ValidateColor(ItemIndicatorColor);
+        UnpinnedIndicatorColor = ValidateColor(UnpinnedIndicatorColor);
+        if (UnpinnedIndicatorShape is not (ItemIndicatorShape.Pill or ItemIndicatorShape.Circle)) UnpinnedIndicatorShape = null;
+        if (UnpinnedIndicatorSize is { } size && !Enum.IsDefined(size)) UnpinnedIndicatorSize = null;
         MaterialLuminosity = Math.Clamp(MaterialLuminosity, 0, 100);
         if (!Enum.IsDefined(Material)) Material = DockMaterial.Acrylic;
         if (!Enum.IsDefined(Edge)) Edge = DockEdge.Bottom;
@@ -461,6 +520,10 @@ public static class TaskReconciler
 
 public static class VisibilityPolicy
 {
+    public static bool HideForFullscreen(DockSettings settings, bool fullscreen, bool allowed) =>
+        fullscreen && settings.FullscreenMode != FullscreenBehavior.FollowVisibility
+        && (!allowed || settings.HideImmediatelyForAllowedFullscreen);
+
     public static bool ShouldHide(HideMode mode, PixelRect dock, TaskWindow? active, bool interacting, bool fullScreen, PixelRect? monitorBounds = null, bool fullscreenExcluded = false)
     {
         if (interacting) return false;

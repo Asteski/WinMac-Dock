@@ -82,7 +82,7 @@ internal sealed class WindowChrome
         {
             if (closed || window.AppWindow is not { } appWindow) return;
             bool dark = Root.ActualTheme == ElementTheme.Dark;
-            Root.Background = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(255, 32, 32, 32) : Windows.UI.Color.FromArgb(255, 247, 247, 249));
+            Root.Background = null;
             appWindow.TitleBar.ButtonForegroundColor = dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
             appWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
             appWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;

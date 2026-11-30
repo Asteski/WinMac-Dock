@@ -73,7 +73,7 @@ internal sealed partial class DockWindow
         else if (ShellService.IsMicrosoftStore(item)) AddStoreCategories(commands);
         else if (ShellService.IsSnippingTool(item)) AddSnippingToolCommands(commands);
         else if (ShellService.IsXbox(item)) AddXboxCommands(commands);
-        else if (IsFileExplorer(item)) AddExplorerLocations(commands);
+        else if (IsFileExplorer(item)) AddExplorerLocations(commands, item);
         while (commands.Items.LastOrDefault() is MenuFlyoutSeparator) commands.Items.RemoveAt(commands.Items.Count - 1);
         if (commands.Items.Count == 0) return;
         var entries = commands.Items.ToArray();

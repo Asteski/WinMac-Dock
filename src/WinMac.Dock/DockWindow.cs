@@ -74,11 +74,13 @@ internal sealed partial class DockWindow : Window
     private nint foregroundBeforeClick;
     private List<TaskWindow> windows = [];
     private SettingsWindow? settingsWindow;
-    private ItemPropertiesWindow? propertiesWindow;
+    private readonly Dictionary<string, ItemPropertiesWindow> propertyEditors = new();
     private long recycleCount = -1;
     private string recycleIconIdentity = "";
     private Button? gapHoveredButton;
     private bool gapLeftPressed, gapRightPressed, gapMiddlePressed;
+    private readonly uint genieRevealMessage = Native.RegisterWindowMessage("WinMac.Dock.GenieReveal.v1");
+    private long genieRevealDeadline;
     private readonly uint explorerRestart = Native.RegisterWindowMessage("TaskbarCreated");
     private readonly uint shellMessage = Native.RegisterWindowMessage("SHELLHOOK");
     private readonly DockBackdrop backdrop;
@@ -106,6 +108,22 @@ internal sealed partial class DockWindow : Window
     public nint Handle { get; }
     public DockSettings Settings { get; }
     public double AvailablePopupHeight => Math.Max(200, Math.Min(620, monitor.Work.Height / scale - 120));
+    internal double AvailableGridPopupHeight
+    {
+        get
+        {
+            var work = monitor.Work;
+            double pixels = PositionEdge switch
+            {
+                DockEdge.Bottom => Math.Min(MaterialPanel.Top, work.Bottom) - work.Top,
+                DockEdge.Top => work.Bottom - Math.Max(MaterialPanel.Bottom, work.Top),
+                _ => work.Height
+            };
+            // DockPopupOptions leaves 12 DIPs beside the Dock. Reserve the
+            // presenter's two border DIPs and a small outer work-area inset.
+            return Math.Max(1, pixels / scale - (Vertical ? 0 : 12) - 2 - 4);
+        }
+    }
     public double AvailableFolderPopupHeight => Math.Max(200, monitor.Work.Height / scale - 120);
     public double AvailablePopupWidth => Math.Max(240, monitor.Work.Width / scale - 32);
     private bool SystemMotionSuppressed => Settings.FollowWindowsAnimations && !uiSettings.AnimationsEnabled;
@@ -211,9 +229,11 @@ internal sealed partial class DockWindow : Window
         };
         root.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) { CancelOutsideItemDrag(); root.Focus(FocusState.Programmatic); ResetMagnification(); } };
         root.GotFocus += (_, e) => { if (e.OriginalSource is Control control) keyboardFocus = control.FocusState == FocusState.Keyboard; };
+        volumeIdle.Tick += EndVolumeGesture;
+        strip.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnDockWheel), true);
         scroll.PointerWheelChanged += (_, e) =>
         {
-            if (!dockOverflow || Vertical) return;
+            if (e.Handled || !dockOverflow || Vertical || e.GetCurrentPoint(scroll).Properties.IsHorizontalMouseWheel) return;
             scroll.ChangeView(scroll.HorizontalOffset - e.GetCurrentPoint(scroll).Properties.MouseWheelDelta / 3d, null, null, true);
             e.Handled = true;
         };
@@ -267,14 +287,15 @@ internal sealed partial class DockWindow : Window
             if (!Settings.TraySingleClickOpensSettings) HandleCommand("--settings");
         });
         Closed += (_, _) => trayClickTimer.Stop();
-        tracker.WindowMinimizing += handle => RecordWindowMinimize(handle);
+        tracker.WindowMinimizing += handle => DispatcherQueue.TryEnqueue(() => { if (!closing && Native.IsWindow(handle)) RecordWindowMinimize(handle); });
+        RecoverGenieTransitions();
+        tracker.DesktopSwitchChanged += EvaluateVisibility;
         tracker.Changed += () => { if (!fullscreenIdleActive) DispatcherQueue.TryEnqueue(() => { if (!fullscreenIdleActive && !reconcileTimer.IsEnabled) reconcileTimer.Start(); }); };
-        tracker.ForegroundChanged += () => DispatcherQueue.TryEnqueue(() => { UpdateFullscreenLayering(foregroundChanged: true); DismissFlyoutsOnExternalFocus(); EvaluateVisibility(); UpdateFullscreenIdle(); RetryForegroundWindowThumbnail(); });
+        tracker.ForegroundChanged += () => DispatcherQueue.TryEnqueue(() => { UpdateFullscreenLayering(foregroundChanged: true); DismissFlyoutsOnExternalFocus(); EvaluateVisibility(); UpdateFullscreenIdle(); CheckForegroundThumbnail(); });
         reconcileTimer.Tick += (_, _) => { reconcileTimer.Stop(); Reconcile(); };
         visibilityTimer.Tick += (_, _) =>
         {
             tracker.ObserveForeground();
-            CheckForegroundThumbnail();
             if (!fullscreenIdleActive && IndicatorForeground() != lastStyledForeground && !reconcileTimer.IsEnabled) reconcileTimer.Start();
             EvaluateVisibility();
             UpdateFullscreenIdle();
@@ -284,7 +305,7 @@ internal sealed partial class DockWindow : Window
         safetyTimer.Tick += (_, _) => { if (fullscreenIdleActive) return; EnsureDockIsNotMinimized(); Reconcile(); UpdateRecycle(); _ = RefreshPinArtwork(); };
         recycleTimer.Tick += (_, _) => UpdateRecycle();
         InitializeDesktopPeek();
-        Closed += (_, _) => Cleanup();
+        Closed += (_, _) => { defaultMinimizeSignal?.Dispose(); Cleanup(); };
         root.ActualThemeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { if (closing) return; UpdateChrome(); Reconcile(); });
         uiSettings.ColorValuesChanged += OnSystemThemeChanged;
         uiSettings.AdvancedEffectsEnabledChanged += OnSystemThemeChanged;
@@ -431,6 +452,8 @@ internal sealed partial class DockWindow : Window
             await WaitForStartupLoads();
             if (closing) return;
             StartupComplete = true;
+            lastSignature = "";
+            Reconcile();
             if (Settings.AnimateDockOnStartup && !hidden && Motion && Settings.AnimationMs > 0 && !HasExternalFullscreenForeground())
                 AnimateVisibility(show: true);
             else
@@ -439,7 +462,7 @@ internal sealed partial class DockWindow : Window
                 Reposition(true);
             }
 
-            AppWindow.Show(false);
+            Native.ShowDockSurface(Handle, Settings.ShowDockShadow);
             SetHoverClip();
             PaintMaterialSurface(0);
             tray.Visible = MonitorOverride == null && Settings.ShowTrayIcon;
@@ -488,7 +511,7 @@ internal sealed partial class DockWindow : Window
     }
     private void UpdateChrome()
     {
-        dockBorder.BorderThickness = DockOutlineThickness;
+        dockBorder.BorderThickness = ArtworkOutlineThickness;
         dockBorder.CornerRadius = new CornerRadius(UseRoundedDockCorners ? 8 : 0);
         var defaultBorder = accessibility.HighContrast ? uiSettings.GetColorValue(UIColorType.Foreground)
             : AppearanceColor.DefaultBorder(root.RequestedTheme == ElementTheme.Dark);
@@ -569,6 +592,7 @@ internal sealed partial class DockWindow : Window
         }
 
         // Refresh highlights without tearing down the live icon controls.
+        RefreshAttentionAnimations();
         lastStyledThemeRevision = -1;
         Reconcile();
     }
@@ -609,6 +633,7 @@ internal sealed partial class DockWindow : Window
             if (persist) Save();
             UpdateTheme(reconcile: false); ApplyHotkey(); lastSignature = "";
             Reposition(true); EvaluateVisibility();
+            RefreshAttentionAnimations();
         }
         finally { if (animateSize) rowStaging = false; }
     }
@@ -704,9 +729,27 @@ internal sealed partial class DockWindow : Window
         while (index > 0 && Settings.Items[index - 1].Kind == ItemKind.Separator) index--;
         return index;
     }
+    private readonly Dictionary<nint, long> genieCloakDeadlines = [];
     private List<TaskWindow> ReadDockWindows(bool? allDesktops = null)
     {
         var tasks = tracker.Read(allDesktops ?? Settings.ShowItemsFromAllVirtualDesktops);
+        var retained = new HashSet<nint>();
+        if (originalGenieActive && allDesktops == null)
+        {
+            var visible = tasks.Select(w => w.Handle).ToHashSet();
+            foreach (var previous in windows)
+            {
+                if (visible.Contains(previous.Handle) || !Native.IsWindow(previous.Handle) ||
+                    !Native.IsWindowOnCurrentVirtualDesktop(previous.Handle) ||
+                    Native.DwmGetInt(previous.Handle, 14, out int cloak, 4) != 0 || cloak != 1) continue;
+                retained.Add(previous.Handle);
+                if (!genieCloakDeadlines.TryGetValue(previous.Handle, out var deadline))
+                    genieCloakDeadlines[previous.Handle] = deadline = Environment.TickCount64 + 2000;
+                if (Environment.TickCount64 < deadline) tasks.Add(previous);
+            }
+        }
+        foreach (var handle in genieCloakDeadlines.Keys.Where(h => !retained.Contains(h)).ToArray())
+            genieCloakDeadlines.Remove(handle);
         tasks.RemoveAll(Settings.Exclusions.Matches);
         return tasks;
     }
@@ -753,12 +796,16 @@ internal sealed partial class DockWindow : Window
             var windowGrowth = hadHover ? buttons.SelectMany(b => b.Entry.Windows.Select(w => (w.Handle, Growth: GrowthFor(b.Button))))
                 .GroupBy(x => x.Handle).ToDictionary(g => g.Key, g => g.First().Growth) : null;
             bool fitChanged = UpdateAutoFit(entries);
+            var pinnedMode = Settings.PinnedLauncherIndicators;
+            var launcherWindows = entries.Where(e => !Settings.CombinePinnedIconsWithRunningApplications && pinnedMode != SeparatePinnedIndicators.None && e.IsPinned && e.Item.Kind == ItemKind.Application)
+                .ToDictionary(e => e.Item.Id, e => windows.Where(w => TaskReconciler.Matches(e.Item, w)).ToArray());
             var liveTasks = entries.Where(e => !e.IsPinned).Select(e => e.Item.Id).ToHashSet();
             if (startupShellReady) SyncStackWatchers();
             var signature = IconPixels + ":" + ButtonSize + ":" + DisplaySpacing + ":" + dockOverflow + ":" + string.Join("|", entries.Select(x => $"{x.Item.Id}:{string.Join(',', x.Windows.Select(w => w.Handle))}:{(x.IsPinned ? x.Item.Name : "")}:{x.Item.ModuleIconStyle}:{x.Item.CustomIcon}:{x.Item.DarkModeIcon}:{x.Item.ShowThumbnail}:{x.Item.AttachedDriveKind}:{x.Item.Folder.StackIcon}:{x.Item.Folder.ShowDownloadsIconUnderStack}:{x.Item.Folder.Sort}:{x.Item.Folder.Descending}:{MissingTargetForRow(x)}"));
             signature += ":" + Settings.ShowUngroupedWindowThumbnails + ":" + Settings.GroupWindows + ":" + Settings.UseExplorerLocationThumbnailBadge + ":" + Settings.ShowThumbnailAppBadges + ":" + Settings.AutomaticItemIndicatorShape;
-            signature += ":" + Settings.ShowRunningAppIndicators + ":" + Settings.ShowGroupedWindowIndicators;
+            signature += ":" + Settings.ShowRunningAppIndicators + ":" + Settings.ShowUnpinnedItemIndicators + ":" + Settings.ShowGroupedWindowIndicators;
             signature += ":" + Settings.ShowAutomaticPinIndicators + ":" + Settings.PillSize;
+            signature += ":" + pinnedMode + ":" + string.Join(",", launcherWindows.Values.Select(matches => matches.Length)) + ":" + Settings.HideLeadingAutomaticSeparator;
             PruneWindowThumbnails(windows);
             if (Settings.ShowUngroupedWindowThumbnails)
                 signature += ":" + string.Join(',', entries.Where(UsesWindowThumbnail).Select(entry =>
@@ -773,7 +820,8 @@ internal sealed partial class DockWindow : Window
                     {
                         existing.Entry.Item.Name = current.Item.Name;
                         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(existing.Button, current.Item.Name);
-                        ToolTipService.SetToolTip(existing.Button, Settings.ShowIconLabels ? ItemTooltip.Label(current.Item, Settings.ShowFileExtensionsInTooltips) : null);
+                        if (activeVolumeTip?.PlacementTarget != existing.Button)
+                            ToolTipService.SetToolTip(existing.Button, Settings.ShowIconLabels ? HoverText(current.Item, EntryLabel(current)) : null);
                     }
             if (entriesChanged && !dragging && popupCount == 0)
             {
@@ -789,6 +837,8 @@ internal sealed partial class DockWindow : Window
                     : Enumerable.Empty<ImageSource>()));
                 folderPreviewVersions.Clear();
                 DetachShellAnimatedIcons();
+                RestoreGenieHighlights();
+                ClearAttentionHighlights();
                 foreach (var id in launchBounces.Keys.Where(id => !entries.Any(e => e.Item.Id == id)).ToArray()) launchBounces.Remove(id);
                 lastSignature = signature; strip.Children.Clear(); buttons.Clear(); hoverTargets.Clear(); runningIndicators.Clear(); downloadIndicators.Clear(); groupIndicators.Clear(); taskbarHighlights.Clear(); hoveredButtons.Clear(); pressedButtons.Clear(); dragVisuals.Clear();
                 // Saved separators were static. The task boundary is dynamic: pins stay
@@ -801,7 +851,7 @@ internal sealed partial class DockWindow : Window
                 foreach (var entry in entries)
                 {
                     if (DownloadPinLayout.NeedsSeparator(previousEntry, entry, Settings.HideLeadingAutomaticSeparator)) AddTaskSeparator();
-                    AddButton(entry);
+                    AddButton(entry, launcherWindowCount: launcherWindows.GetValueOrDefault(entry.Item.Id)?.Length ?? 0);
                     previousEntry = entry;
                 }
                 if (NeedsEmptySlot(entries))
@@ -825,6 +875,7 @@ internal sealed partial class DockWindow : Window
                 if (hoverWave == null && rowBefore == null) { visibleBounds = resting; SetHoverClip(); PaintMaterialSurface(0); }
                 if (rowBefore == null && !resumeHover && CanResumeHoverHere()) UpdateMagnification(0);
             }
+            TrackGenieWindows();
             EvaluateVisibility();
             if (startupShellReady) TrackStartupLoad(RefreshExplorerFolderIcons());
             var active = IndicatorForeground();
@@ -836,17 +887,19 @@ internal sealed partial class DockWindow : Window
                 UpdateTaskbarHighlight(button, entry);
                 if (runningIndicators.TryGetValue(button, out var indicator))
                 {
-                    bool selected = entry.Windows.Any(w => w.Handle == active);
-                    int length = Settings.ItemIndicatorShape != ItemIndicatorShape.Pill ? 4
-                        : IndicatorGeometry.PillLength(Settings.PillSize, selected, DisplayIconSize);
+                    bool selected = (launcherWindows.GetValueOrDefault(entry.Item.Id) ?? entry.Windows).Any(w => w.Handle == active);
+                    var (_, length, thickness) = RunningIndicatorGeometry(entry, selected);
                     bool rotated = Vertical && !Settings.ForceIndicatorsToItemBase;
-                    SetIndicatorSize(indicator, rotated ? ItemIndicatorThickness : length, rotated ? length : ItemIndicatorThickness);
+                    SetIndicatorSize(indicator, rotated ? thickness : length, rotated ? length : thickness);
                     bool accent = Settings.IndicatorAccent == IndicatorAccentMode.All || (selected && Settings.IndicatorAccent == IndicatorAccentMode.Focused);
                     indicator.ClearValue(Border.BackgroundProperty);
                     indicator.Style = (Style)Application.Current.Resources[accent ? "DockAccentIndicatorStyle" : "DockNeutralIndicatorStyle"];
                     if (indicator.Background is SolidColorBrush indicatorBrush)
-                        indicator.Background = new SolidColorBrush(AppearanceColor.Resolve(Settings.ItemIndicatorColor, indicatorBrush.Color, Settings.ItemIndicatorOpacity));
+                        indicator.Background = new SolidColorBrush(AppearanceColor.Resolve(!entry.IsPinned && Settings.UnpinnedIndicatorColor.Length > 0 ? Settings.UnpinnedIndicatorColor : Settings.ItemIndicatorColor, indicatorBrush.Color, Settings.ItemIndicatorOpacity));
                     indicator.Opacity = 1;
+                    if (Settings.AttentionAnimation == AttentionAnimation.TaskbarHighlight && !Settings.PreventAttentionBlinking
+                        && entry.Windows.Any(w => attentionWindows.Contains(w.Handle)))
+                        indicator.Background = new SolidColorBrush(accessibility.HighContrast ? uiSettings.GetColorValue(UIColorType.Foreground) : AttentionColor);
                     PositionIndicator(indicator);
                 }
             }
@@ -879,12 +932,24 @@ internal sealed partial class DockWindow : Window
     }
     private readonly Dictionary<Button, Border> downloadIndicators = [];
     private bool UseSquareIndicators => !Settings.RoundedCorners && Settings.SquareGroupIndicatorsWhenUnrounded;
-    private int ItemIndicatorThickness => Settings.ItemIndicatorShape == ItemIndicatorShape.Pill ? 3 : 4;
+    private (ItemIndicatorShape Shape, int Length, int Thickness) RunningIndicatorGeometry(DockEntry entry, bool selected)
+    {
+        var shape = entry.IsPinned ? Settings.ItemIndicatorShape : Settings.UnpinnedIndicatorShape ?? Settings.ItemIndicatorShape;
+        var size = entry.IsPinned ? null : Settings.UnpinnedIndicatorSize;
+        if (shape == ItemIndicatorShape.Pill)
+        {
+            int length = IndicatorGeometry.PillLength(size ?? Settings.PillSize, selected, DisplayIconSize);
+            if (!selected && size.HasValue)
+                length = size switch { IndicatorPillSize.Small => 4, IndicatorPillSize.Large => 8, _ => 6 };
+            return (shape, length, 3);
+        }
+        int diameter = size switch { IndicatorPillSize.Small => 3, IndicatorPillSize.Large => 6, _ => 4 };
+        return (shape, diameter, diameter);
+    }
     private ItemIndicatorShape AutomaticIndicatorShape => Settings.AutomaticItemIndicatorShape == ItemIndicatorShape.Default
         ? ItemIndicatorShape.Pill : Settings.AutomaticItemIndicatorShape ?? Settings.ItemIndicatorShape;
-    private int AutomaticIndicatorThickness => AutomaticIndicatorShape == ItemIndicatorShape.Pill ? 3 : 4;
     private double AutomaticIndicatorWidth => IndicatorGeometry.AutomaticLength(Settings.AutomaticItemIndicatorShape, Settings.ItemIndicatorShape, Settings.PillSize, DisplayIconSize);
-    private CornerRadius ItemIndicatorRadius => new(UseSquareIndicators ? 0 : ItemIndicatorThickness / 2d);
+
 
     private void ConfigureCircleIndicatorRendering(Border indicator, ItemIndicatorShape? shape = null)
     {
@@ -894,7 +959,7 @@ internal sealed partial class DockWindow : Window
         visual.IsPixelSnappingEnabled = true;
         visual.BorderMode = Microsoft.UI.Composition.CompositionBorderMode.Hard;
     }
-    private void AddButton(DockEntry entry, bool placeholder = false)
+    private void AddButton(DockEntry entry, bool placeholder = false, int launcherWindowCount = 0)
     {
         if (entry.Item.Kind == ItemKind.Separator) { AddPermanentSeparator(entry); return; }
         if (entry.Item.Kind == ItemKind.Spacer)
@@ -923,7 +988,7 @@ internal sealed partial class DockWindow : Window
         if (Settings.WindowsTaskbarHighlights) button.Padding = new Thickness(DisplayPadding / 2d);
         var dragged = ConfigureItemDrag(button, entry);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, entry.Item.Name);
-        var labelText = entry.Item.Kind == ItemKind.File ? ItemTooltip.Label(entry.Item, Settings.ShowFileExtensionsInTooltips) : entry.Windows.Count > 1 ? $"{entry.Item.Name} ({entry.Windows.Count} windows)" : entry.Window?.Title ?? entry.Item.Name;
+        var labelText = HoverText(entry.Item, EntryLabel(entry));
         var content = new Grid { Width = ButtonSize, Height = ButtonSize,
             Margin = Vertical ? new Thickness(MarginDip(Settings.DockMarginLeft), 0, MarginDip(Settings.DockMarginRight), 0)
                 : new Thickness(0, MarginDip(Settings.DockMarginTop), 0, MarginDip(Settings.DockMarginBottom)) };
@@ -951,47 +1016,64 @@ internal sealed partial class DockWindow : Window
         }
         icon.Children.Add(image);
         content.Children.Add(icon);
-        if (entry.Item.IsDownloadedPin)
+        if (entry.Item.IsDownloadedPin || entry.Item.IsAutoUsbPin)
         {
+            var style = entry.Item.IsAutoUsbPin ? Settings.DriveIndicator : entry.Item.CapturePin switch
+            {
+                CapturePinKind.Screenshot => Settings.ScreenshotIndicator,
+                CapturePinKind.Recording => Settings.RecordingIndicator,
+                _ => Settings.DownloadIndicator
+            };
+            var shape = style.Shape ?? AutomaticIndicatorShape;
+            double thickness = shape == ItemIndicatorShape.Pill ? 3 : style.Size switch { IndicatorPillSize.Small => 3, IndicatorPillSize.Large => 6, _ => 4 };
+            double length = shape != ItemIndicatorShape.Pill ? thickness : style.Size.HasValue
+                ? IndicatorGeometry.PillLength(style.Size.Value, true, DisplayIconSize)
+                : style.Shape.HasValue ? IndicatorGeometry.DefaultAutomaticLength(DisplayIconSize) : AutomaticIndicatorWidth;
+            var defaultColour = entry.Item.IsAutoUsbPin ? uiSettings.GetColorValue(UIColorType.Accent) : entry.Item.CapturePin switch
+            {
+                CapturePinKind.Screenshot => Windows.UI.Color.FromArgb(255, 0x23, 0xA5, 0xE4),
+                CapturePinKind.Recording => Windows.UI.Color.FromArgb(255, 0xAD, 0x6E, 0xF3),
+                _ => Windows.UI.Color.FromArgb(255, 0x29, 0xC0, 0x94)
+            };
             var downloadIndicator = new Border
             {
-                Width = AutomaticIndicatorWidth,
+                Width = length,
                 Visibility = Settings.ShowAutomaticPinIndicators ? Visibility.Visible : Visibility.Collapsed,
-                Height = AutomaticIndicatorThickness, CornerRadius = new CornerRadius(UseSquareIndicators ? 0 : AutomaticIndicatorThickness / 2d),
-                Background = new SolidColorBrush(entry.Item.CapturePin switch
-                {
-                    CapturePinKind.Screenshot => Windows.UI.Color.FromArgb(255, 0x23, 0xA5, 0xE4),
-                    CapturePinKind.Recording => Windows.UI.Color.FromArgb(255, 0xAD, 0x6E, 0xF3),
-                    _ => Windows.UI.Color.FromArgb(255, 0x29, 0xC0, 0x94)
-                }),
+                Height = thickness, CornerRadius = new CornerRadius(UseSquareIndicators ? 0 : thickness / 2d),
+                Background = new SolidColorBrush(AppearanceColor.Resolve(style.Colour, defaultColour, 100)),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 0, Math.Max(0, (ButtonSize - DisplayIconSize) / 2d) * (100 - Settings.IndicatorPosition) / 100d),
-                IsHitTestVisible = false, Opacity = appearedDownloadIndicators.Contains(entry.Item.Id) ? 1 : 0
+                IsHitTestVisible = false, Opacity = entry.Item.IsAutoUsbPin || appearedDownloadIndicators.Contains(entry.Item.Id) ? 1 : 0
             };
             downloadIndicators[button] = downloadIndicator;
             content.Children.Add(downloadIndicator);
-            ConfigureCircleIndicatorRendering(downloadIndicator, AutomaticIndicatorShape);
+            ConfigureCircleIndicatorRendering(downloadIndicator, shape);
         }
-        if (Settings.ShowRunningAppIndicators && entry.IsPinned && entry.Window != null)
+        if ((entry.Window != null && (entry.IsPinned ? Settings.ShowRunningAppIndicators : Settings.ShowUnpinnedItemIndicators))
+            || (launcherWindowCount > 0 && Settings.PinnedLauncherIndicators is SeparatePinnedIndicators.Item or SeparatePinnedIndicators.Both))
         {
             bool rotatedIndicator = Vertical && !Settings.ForceIndicatorsToItemBase;
-            int length = Settings.ItemIndicatorShape == ItemIndicatorShape.Pill ? IndicatorGeometry.PillLength(Settings.PillSize, false) : 4;
-            var dot = new Border { Width = rotatedIndicator ? ItemIndicatorThickness : length, Height = rotatedIndicator ? length : ItemIndicatorThickness, CornerRadius = ItemIndicatorRadius, Background = (Brush)Application.Current.Resources["SystemControlHighlightAccentBrush"], HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+            var (shape, length, thickness) = RunningIndicatorGeometry(entry, false);
+            var dot = new Border { Width = rotatedIndicator ? thickness : length, Height = rotatedIndicator ? length : thickness, CornerRadius = new CornerRadius(UseSquareIndicators ? 0 : thickness / 2d), Background = (Brush)Application.Current.Resources["SystemControlHighlightAccentBrush"], HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
             PositionIndicator(dot);
             runningIndicators[button] = dot;
             content.Children.Add(dot);
-            ConfigureCircleIndicatorRendering(dot);
+            ConfigureCircleIndicatorRendering(dot, shape);
         }
-        if (Settings.ShowGroupedWindowIndicators && entry.Windows.Count > 1)
+        int badgeCount = launcherWindowCount > 0 && Settings.PinnedLauncherIndicators is SeparatePinnedIndicators.Group or SeparatePinnedIndicators.Both
+            ? launcherWindowCount : Settings.ShowGroupedWindowIndicators ? entry.Windows.Count : 0;
+        if (badgeCount > 1)
         {
-            string count = entry.Windows.Count > 99 ? "99+" : entry.Windows.Count.ToString();
+            string count = badgeCount > 99 ? "99+" : badgeCount.ToString();
             double side = Math.Min(DisplayIconSize, Math.Max(14, count.Length * 6 + 4));
             double radius = UseSquareIndicators ? 0
                 : Settings.GroupIndicatorShape switch { GroupIndicatorShape.Circle => side / 2, GroupIndicatorShape.Squircle => 4, _ => 0 };
             bool right = Settings.GroupIndicatorCorner is GroupIndicatorCorner.TopRight or GroupIndicatorCorner.BottomRight;
             bool bottom = Settings.GroupIndicatorCorner is GroupIndicatorCorner.BottomLeft or GroupIndicatorCorner.BottomRight;
             double groupInset = Math.Max(0, -DisplaySpacing) / 2d;
-            double insetX = Vertical ? 0 : groupInset, insetY = Vertical ? groupInset : 0;
+            var outline = DockOutlineThickness;
+            double insetX = Vertical ? (right ? outline.Right : outline.Left) : groupInset;
+            double insetY = Vertical ? groupInset : (bottom ? outline.Bottom : outline.Top);
             var badge = new Border { Width = side, Height = side, CornerRadius = new CornerRadius(radius), IsHitTestVisible = false,
                 Background = (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumBrush"],
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
@@ -1009,6 +1091,7 @@ internal sealed partial class DockWindow : Window
         };
         content.Children.Add(focusOutline);
         button.Content = content;
+        AddAttentionHighlight(button, content, icon);
         dragVisuals[button] = icon;
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(button, Settings.ShowIconLabels ? labelText : null);
         nint? pressedForeground = null;
@@ -1056,7 +1139,7 @@ internal sealed partial class DockWindow : Window
             UpdateTaskbarHighlight(button, entry);
             ApplyStandardHighlight(button, entry, Native.GetForegroundWindow());
         }
-        button.PointerEntered += (_, _) => { hoveredButtons.Add(button); UpdateTaskbarHighlight(button, entry); ApplyStandardHighlight(button, entry, Native.GetForegroundWindow()); };
+        button.PointerEntered += (_, _) => { if (Settings.ShowIconLabels && activeVolumeTip?.PlacementTarget != button && button.Tag is DockEntry currentEntry) ToolTipService.SetToolTip(button, HoverText(currentEntry.Item, EntryLabel(currentEntry))); hoveredButtons.Add(button); UpdateTaskbarHighlight(button, entry); ApplyStandardHighlight(button, entry, Native.GetForegroundWindow()); };
         button.PointerExited += (_, _) => { hoveredButtons.Remove(button); UpdateTaskbarHighlight(button, entry); ApplyStandardHighlight(button, entry, Native.GetForegroundWindow()); };
         void UpdateFocusOutline(bool focused)
         {
@@ -1256,7 +1339,7 @@ internal sealed partial class DockWindow : Window
         var active = IndicatorForeground();
         bool pressed = pressedButtons.Contains(button);
         bool focused = entry.Windows.Any(w => w.Handle == active);
-        bool hovered = hoveredButtons.Contains(button);
+        bool hovered = Settings.ShowIconHoverHighlights && hoveredButtons.Contains(button);
         bool visible = pressed || hovered || focused;
         var fill = Settings.HighlightMode == DockHighlightMode.Border ? Microsoft.UI.Colors.Transparent : ItemHighlight.TaskbarFill(root.ActualTheme, focused, hovered, pressed);
         Brush stroke = ItemHighlight.TaskbarStroke(root.ActualTheme, focused, hovered, pressed);
@@ -1282,7 +1365,7 @@ internal sealed partial class DockWindow : Window
     {
         if (taskbarHighlights.ContainsKey(button)) return;
         bool visible = EffectiveIconHighlights && !Settings.WindowsTaskbarHighlights && button.FocusState != FocusState.Keyboard
-            && (hoveredButtons.Contains(button) || pressedButtons.Contains(button) || entry.Windows.Any(w => w.Handle == active));
+            && (Settings.ShowIconHoverHighlights && hoveredButtons.Contains(button) || pressedButtons.Contains(button) || entry.Windows.Any(w => w.Handle == active));
         ItemHighlight.Apply(button, Settings, root.ActualTheme, visible, alwaysEnabled: EffectiveIconHighlights);
     }
     private readonly Dictionary<string, WindowClickSequence> windowClickSequences = new();
@@ -1310,6 +1393,30 @@ internal sealed partial class DockWindow : Window
         };
     }
 
+    private bool BeginDockLaunch(DockItem item, IEnumerable<TaskWindow> current)
+    {
+        var now = DateTime.UtcNow;
+        if (Settings.PreventDoubleLaunch && pendingLaunches.TryGetValue(item.Id, out var last) &&
+            now - last < TimeSpan.FromMilliseconds(Native.GetDoubleClickTime())) return false;
+        pendingLaunches[item.Id] = now;
+        if (Settings.FocusLaunchedWindows && item.Kind == ItemKind.Application)
+            _ = FocusNewWindow(item, current.Select(w => w.Handle).ToHashSet(), now);
+        return true;
+    }
+
+    private async Task FocusNewWindow(DockItem item, HashSet<nint> existing, DateTime launchTime)
+    {
+        for (int attempt = 0; attempt < 16; attempt++)
+        {
+            await Task.Delay(180);
+            if (closing || !Settings.FocusLaunchedWindows || pendingLaunches.GetValueOrDefault(item.Id) != launchTime) return;
+            var opened = windows.FirstOrDefault(w => !existing.Contains(w.Handle) && TaskReconciler.Matches(item, w));
+            if (opened == null) continue;
+            Native.SetForegroundWindow(opened.Handle);
+            return;
+        }
+    }
+
     private void InvokeClick(DockEntry entry, DockMouseButton mouseButton, FrameworkElement anchor, FrameworkElement icon, nint? pressedForeground = null, bool skipPulse = false)
     {
         if (mouseButton == DockMouseButton.Middle && entry.IsPinned && entry.Item.IsDownloadedPin)
@@ -1332,6 +1439,7 @@ internal sealed partial class DockWindow : Window
             if (entry.Item.Kind != ItemKind.Separator) TryAction(() =>
             {
                 KeepTaskViewOpenForDockLaunch();
+                if (!BeginDockLaunch(entry.Item, ReadDockWindows())) return;
                 if (Native.GetAsyncKeyState(0x11) < 0) ShellService.LaunchAsAdministrator(entry.Item);
                 else ShellService.LaunchWithoutElevation(entry.Item);
                 if (!entry.Item.IsDownloadedPin) Bounce(icon);
@@ -1351,8 +1459,8 @@ internal sealed partial class DockWindow : Window
                     if (!skipPulse) PulseActivatedItem(icon);
                     foreach (var window in windows.Reverse())
                         if (minimize) _ = MinimizeWithFreshThumbnail(window);
-                        else if (Native.IsIconic(window.Handle)) Native.ShowWindowAsync(window.Handle, 9);
-                    if (!minimize) ShellService.Activate(windows[0], false);
+                        else if (Native.IsIconic(window.Handle)) ActivateWithGenie(window, false);
+                    if (!minimize) ActivateWithGenie(windows[0], false);
                 });
                 tracker.ObserveForeground();
                 return;
@@ -1408,13 +1516,12 @@ internal sealed partial class DockWindow : Window
         {
             if (pulseOnClick) PulseActivatedItem(icon);
             if (minimize) _ = MinimizeWithFreshThumbnail(task);
-            else ShellService.Activate(task, false);
+            else ActivateWithGenie(task, false);
         }
         void Open()
         {
             if (entry.Item.Kind == ItemKind.Separator) return;
-            if (pendingLaunches.TryGetValue(entry.Item.Id, out var started) && DateTime.UtcNow - started < TimeSpan.FromSeconds(2)) return;
-            pendingLaunches[entry.Item.Id] = DateTime.UtcNow;
+            if (!BeginDockLaunch(entry.Item, current)) return;
             KeepTaskViewOpenForDockLaunch();
             if (ShellService.IsSystemSettings(entry.Item)) LaunchSystemSettings(entry.Item);
             else { ShellService.Launch(entry.Item); if (!entry.Item.IsDownloadedPin) Bounce(icon); UnpinOpenedDownload(entry.Item); }
@@ -1457,7 +1564,7 @@ internal sealed partial class DockWindow : Window
                     {
                         if (action == DockClickAction.CloseSimilar) ShellService.Close(window);
                         else if (action == DockClickAction.MinimizeSimilar) _ = MinimizeWithFreshThumbnail(window);
-                        else if (Native.IsIconic(window.Handle)) Native.ShowWindowAsync(window.Handle, 9);
+                        else if (Native.IsIconic(window.Handle)) ActivateWithGenie(window, false);
                     }
                     break;
             }
@@ -1707,11 +1814,11 @@ internal sealed partial class DockWindow : Window
             pendingPinArtwork.Add(item.Id);
             if (image.Source == null) PinArtworkFallback(item, fallback);
         }
-        if (pinned && (item.CapturePin != CapturePinKind.None
-            ? await Task.Run(() => DockTarget.IsMissing(item)) : DockTarget.IsMissing(item)))
+        if (pinned && ((IsDownloads(item) && !Directory.Exists(item.Target)) || (item.CapturePin != CapturePinKind.None
+            ? await Task.Run(() => DockTarget.IsMissing(item)) : DockTarget.IsMissing(item))))
         {
             folderPreviewCache.Remove(item.Id);
-            var missingIcon = await IconService.Load(Path.Combine(Environment.SystemDirectory, "shell32.dll") + ",-289", imageFile: true, requestedPixels: IconPixels);
+            var missingIcon = await IconService.Load(Path.Combine(Environment.SystemDirectory, IsDownloads(item) ? "imageres.dll,-184" : "shell32.dll,-289"), imageFile: true, requestedPixels: IconPixels);
             if (closing || revision != themeRevision || !ReferenceEquals(image.Tag, request)) return;
             image.Source = missingIcon;
             image.Visibility = Visibility.Visible;
@@ -1722,8 +1829,8 @@ internal sealed partial class DockWindow : Window
         if (item.Kind == ItemKind.Folder && (item.ShowThumbnail || item.Folder.StackIcon)
             && folderPreviewCache.TryGetValue(item.Id, out var cached) && cached.Theme == revision && cached.Pixels == IconPixels)
         {
-            foreach (var preview in cached.Sources)
-                host.Children.Add(new Microsoft.UI.Xaml.Controls.Image { Source = preview, Width = DisplayIconSize * .72, Height = DisplayIconSize * .72, Margin = new Thickness((host.Children.Count - 2) * 5, 0, 0, (host.Children.Count - 2) * 5) });
+            for (int layer = 0; layer < cached.Sources.Count; layer++)
+                host.Children.Add(CreateStackPreview(cached.Sources[layer], layer));
             if (cached.Sources.Count > 0) { image.Visibility = Visibility.Collapsed; fallback.Visibility = Visibility.Collapsed; }
             ApplyDownloadsStackBase(item, image, fallback);
         }
@@ -1757,12 +1864,77 @@ internal sealed partial class DockWindow : Window
             await RefreshFolderPreview(item, host, image, fallback);
         }
     }
+    private Microsoft.UI.Xaml.Controls.Image CreateStackPreview(ImageSource source, int layer)
+    {
+        int hostPixels = Math.Max(1, (int)Math.Floor(DisplayIconSize * scale));
+        int previewPixels = Math.Max(1, (int)Math.Round(hostPixels * .72));
+        int spare = hostPixels - previewPixels;
+        int offset = (int)Math.Round(spare * (.5 + .25 * Math.Clamp(layer, 0, 2)));
+        return new Microsoft.UI.Xaml.Controls.Image
+        {
+            Source = source, Width = previewPixels / scale, Height = previewPixels / scale,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(offset / scale, 0, 0, offset / scale)
+        };
+    }
+
     private void ApplyDownloadsStackBase(DockItem item, Microsoft.UI.Xaml.Controls.Image image, FontIcon fallback)
     {
         if (!IsDownloads(item) || !item.Folder.ShowDownloadsIconUnderStack || !(item.ShowThumbnail || item.Folder.StackIcon)) return;
         // LoadIcon already supplies the Downloads item's assigned theme icon.
         image.Visibility = image.Source != null ? Visibility.Visible : Visibility.Collapsed;
         fallback.Visibility = image.Source == null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private Flyout? expandedFan;
+    private string? expandedFanItem;
+
+    private void UpdateFanStack(DockItem item, bool lift = false, bool returning = false)
+    {
+        if (!(item.Folder.StackIcon || item.ShowThumbnail)) return;
+        foreach (var entry in buttons.Where(b => b.Entry.Item.Id == item.Id))
+        {
+            if (entry.Icon is not Grid host) continue;
+            var images = host.Children.OfType<Microsoft.UI.Xaml.Controls.Image>().ToArray();
+            if (images.Length < 2) continue;
+            bool open = expandedFanItem == item.Id;
+            foreach (var preview in images.Skip(1))
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(preview);
+                ElementCompositionPreview.SetIsTranslationEnabled(preview, true);
+                visual.StopAnimation("Translation");
+                visual.StopAnimation("Opacity");
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                visual.Opacity = 1;
+                preview.Visibility = open && !lift ? Visibility.Collapsed : Visibility.Visible;
+                if (!open || !lift) continue;
+                var direction = PositionEdge switch { DockEdge.Top => Vector3.UnitY, DockEdge.Left => Vector3.UnitX,
+                    DockEdge.Right => -Vector3.UnitX, _ => -Vector3.UnitY };
+                var move = visual.Compositor.CreateVector3KeyFrameAnimation();
+                move.InsertKeyFrame(0, Vector3.Zero);
+                bool panel = item.Folder.View is FolderView.Grid or FolderView.List;
+                float extent = (float)DisplayIconSize;
+                var travel = direction * extent * (panel ? .65f : 1f);
+                if (item.Folder.View == FolderView.Grid)
+                {
+                    float column = Array.IndexOf(images, preview) - images.Length / 2f;
+                    travel += (Vertical ? Vector3.UnitY : Vector3.UnitX) * column * extent * .48f;
+                }
+                var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.25f, 0), new(.25f, 1));
+                move.InsertKeyFrame(1, travel, ease);
+                move.Duration = TimeSpan.FromMilliseconds(panel ? FolderSlideDurationMs : 110 + Array.IndexOf(images, preview) * 18);
+                if (returning) move.Direction = Microsoft.UI.Composition.AnimationDirection.Reverse;
+                visual.StartAnimation("Translation", move);
+                var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0, 1);
+                fade.InsertKeyFrame(1, 0);
+                if (panel) fade.InsertKeyFrame(.24f, 1);
+                fade.Direction = move.Direction;
+                fade.Duration = move.Duration;
+                visual.StartAnimation("Opacity", fade);
+            }
+            images[0].Visibility = open || item.Folder.ShowDownloadsIconUnderStack ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void RefreshFolderPreviews(string path)
@@ -1787,7 +1959,7 @@ internal sealed partial class DockWindow : Window
             {
                 var preview = await IconService.LoadFlyout(row.Path, !row.IsFolder, requestedPixels: IconRaster.Pixels(DockGeometry.HoverSizePercent(DisplayIconSize, Settings.HoverMagnificationPercent, 1) * .72, scale));
                 if (revision != themeRevision || folderPreviewVersions.GetValueOrDefault(host) != version || closing) return;
-                if (preview != null) previews.Add(new Microsoft.UI.Xaml.Controls.Image { Source = preview, Width = DisplayIconSize * .72, Height = DisplayIconSize * .72, Margin = new Thickness(previews.Count * 5, 0, 0, previews.Count * 5) });
+                if (preview != null) previews.Add(CreateStackPreview(preview, previews.Count));
             }
             if (revision != themeRevision || folderPreviewVersions.GetValueOrDefault(host) != version || closing) return;
             foreach (var old in host.Children.OfType<Microsoft.UI.Xaml.Controls.Image>().Where(child => child != image).ToArray()) host.Children.Remove(old);
@@ -1796,6 +1968,7 @@ internal sealed partial class DockWindow : Window
             image.Visibility = previews.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
             fallback.Visibility = previews.Count > 0 || image.Source != null ? Visibility.Collapsed : Visibility.Visible;
             ApplyDownloadsStackBase(item, image, fallback);
+            if (expandedFanItem == item.Id) UpdateFanStack(item);
             foreach (var id in folderPreviewCache.Keys.Where(id => !Settings.Items.Any(i => i.Id == id)).ToArray()) folderPreviewCache.Remove(id);
         }
         catch (Exception ex) { Log.Write(ex); }
@@ -1806,6 +1979,8 @@ internal sealed partial class DockWindow : Window
         if (KeepHoverClickHold(e.GetCurrentPoint(root).Position)) return;
         UpdateMagnification(Along(e.GetCurrentPoint(strip).Position));
     }
+    private string EntryLabel(DockEntry entry) => entry.Item.Kind == ItemKind.File ? ItemTooltip.Label(entry.Item, Settings.ShowFileExtensionsInTooltips) : entry.Windows.Count > 1 ? $"{entry.Item.Name} ({entry.Windows.Count} windows)" : entry.Window?.Title ?? entry.Item.Name;
+
     private void ShowHoverLabel(Button button, string text)
     {
         hoverLabel.Tag = button;
@@ -1998,7 +2173,7 @@ internal sealed partial class DockWindow : Window
             laidOutSpanning = spanDockLength;
             if (expandedSpacers.Length > 0)
             {
-                double hoverRoom = Motion && DisplayMagnificationEnabled
+                double hoverRoom = !spanDockLength && Motion && DisplayMagnificationEnabled
                     ? DockAutoFit.ExpansionBudget(DisplayIconSize, layoutChildren.Count(child => child is Button), Settings.HoverMagnificationPercent, Settings.MagnificationSpan)
                     : 0;
                 double spacerLength = ButtonSize + Math.Max(0, availableLength / scale - widthDips - hoverRoom) / expandedSpacers.Length;
@@ -2058,7 +2233,8 @@ internal sealed partial class DockWindow : Window
                 
                 Native.ClearDockRegion(Handle);
                 hoverClip = null;
-                Native.SetWindowPos(Handle, DockZOrderTarget, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x10u | (StartupComplete ? 0x40u : 0u));
+                if (StartupComplete && !Native.IsWindowVisible(Handle)) Native.ShowDockSurface(Handle, Settings.ShowDockShadow);
+                Native.SetWindowPos(Handle, DockZOrderTarget, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x10u);
             }
             if (!hoverRebuilding)
             {
@@ -2116,6 +2292,13 @@ internal sealed partial class DockWindow : Window
     private void EvaluateVisibility()
     {
         if (!initialized || !StartupComplete || closing || monitor == null) return;
+        if (tracker.DesktopSwitchVisible)
+        {
+            if (!hidden && !manuallyHidden) RequestTaskViewBand(4);
+            TraceDesktopSwitch();
+            hideSince = revealSince = manualHideSince = null;
+            return;
+        }
         UpdateFullscreenLayering();
         if (IsWindowsSearchWindow(Native.GetForegroundWindow()))
         {
@@ -2137,7 +2320,12 @@ internal sealed partial class DockWindow : Window
         // Notification-band HWNDs are not ordinary desktop input surfaces.
         // Use that layer only while Task View actually covers the desktop;
         // leaving it enabled permanently changes activation/click semantics.
-        int taskViewBand = (Settings.ShowInTaskView && taskViewOpen) || (Settings.KeepVisibleOnDesktop && desktopPeekActive) ? 4 : 1;
+        // Request the layer before the arrow key starts the shell animation.
+        // A preview show event can arrive after Explorer has drawn its first frame.
+        bool switchModifiers = !hidden && !manuallyHidden && fullscreenUnderlay == 0
+            && !taskViewOpen && Native.GetAsyncKeyState(0x11) < 0
+            && (Native.GetAsyncKeyState(0x5B) < 0 || Native.GetAsyncKeyState(0x5C) < 0);
+        int taskViewBand = switchModifiers || (Settings.ShowInTaskView && taskViewOpen) || (Settings.KeepVisibleOnDesktop && desktopPeekActive) ? 4 : 1;
         RequestTaskViewBand(taskViewBand);
         if (taskViewOpen)
         {
@@ -2162,26 +2350,27 @@ internal sealed partial class DockWindow : Window
         bool inDock = !hidden && (HoverContains(cursor) || BouncingArtworkContains(cursor) || gapInteraction || (Settings.FullScreenEdgeTrigger && edge));
         bool fullscreen = active != null && !active.Minimized && active.Bounds.Left <= monitor.Bounds.Left && active.Bounds.Top <= monitor.Bounds.Top && active.Bounds.Right >= monitor.Bounds.Right && active.Bounds.Bottom >= monitor.Bounds.Bottom;
         bool interacting = inDock || popupCount > 0 || dragging || (own && (settingsWindow != null || keyboardFocus));
-        bool fullscreenExcluded = fullscreen && FullscreenExclusions.Contains(Settings, active);
         nint allowedFullscreenWindow = fullscreen && CanRevealAboveFullscreen(active) ? foreground : 0;
+        bool hideForFullscreen = VisibilityPolicy.HideForFullscreen(Settings, fullscreen, allowedFullscreenWindow != 0);
         bool enteringAllowedFullscreen = allowedFullscreenWindow != 0 && allowedFullscreenWindow != lastAllowedFullscreenWindow;
         lastAllowedFullscreenWindow = allowedFullscreenWindow;
-        if (enteringAllowedFullscreen && Settings.HideImmediatelyForAllowedFullscreen)
+        if (enteringAllowedFullscreen && hideForFullscreen)
         {
             hideSince = revealSince = manualHideSince = null;
             edgeActivation.Reset();
             HideDock(immediate: true);
             return;
         }
-        if (fullscreen && !CanRevealAboveFullscreen(active) && Settings.HideImmediatelyForFullscreen)
+        if (fullscreen && allowedFullscreenWindow == 0 && hideForFullscreen)
         {
             hideSince = revealSince = manualHideSince = null;
             edgeActivation.Reset();
             HideDock(immediate: true);
             return;
         }
-        bool attentionHold = AttentionRequiresDock(foreground);
-        if (attentionHold && !fullscreen)
+        bool genieHold = Environment.TickCount64 < genieRevealDeadline;
+        bool attentionHold = !fullscreen && AttentionRequiresDock(foreground);
+        if (genieHold || attentionHold)
         {
             hideSince = revealSince = manualHideSince = null;
             if (hidden) ShowDock(restoreManualReservation: false);
@@ -2190,7 +2379,7 @@ internal sealed partial class DockWindow : Window
         if ((DisplayHideMode == HideMode.EdgeToggle || startupWaiting)
             && (!manuallyHidden || Settings.ManualRevealBehavior != ManualRevealBehavior.Disabled))
         {
-            if (EvaluateEdgeVisibility(cursor, edge, fullscreen, fullscreenExcluded, interacting)) return;
+            if (EvaluateEdgeVisibility(cursor, edge, hideForFullscreen, interacting)) return;
         }
         if (manuallyHidden)
         {
@@ -2215,7 +2404,7 @@ internal sealed partial class DockWindow : Window
             return;
         }
         revealSince = null;
-        bool shouldHide = VisibilityPolicy.ShouldHide(DisplayHideMode, resting, active, interacting, fullscreen, monitor.Bounds, fullscreenExcluded);
+        bool shouldHide = VisibilityPolicy.ShouldHide(DisplayHideMode, resting, active, interacting, hideForFullscreen, monitor.Bounds);
         if (own && popupCount > 0) shouldHide = false;
         if (shouldHide)
         {
@@ -2251,6 +2440,17 @@ internal sealed partial class DockWindow : Window
     private struct DockWindowPosition { public nint Window, InsertAfter; public int X, Y, Width, Height; public uint Flags; }
     private nint WindowMessage(nint hwnd, uint msg, nuint wp, nint lp, nuint id, nuint data)
     {
+        if (genieLookupMessage != 0 && msg == genieLookupMessage)
+            return unchecked((nint)genieTargets.GetValueOrDefault((uint)wp));
+        if (msg == genieRevealMessage && genieRevealMessage != 0)
+        {
+            if (initialized && !closing && wp is > 0 and <= 5000)
+            {
+                genieRevealDeadline = Math.Max(genieRevealDeadline, Environment.TickCount64 + (long)wp);
+                EvaluateVisibility();
+            }
+            return 0;
+        }
         if (msg == 0x0084 && HasIconBounces && !hidden && !dragging && !rowAnimating && popupCount == 0)
         {
             var cursor = new Native.POINT { X = (short)(lp.ToInt64() & 0xffff), Y = (short)((lp.ToInt64() >> 16) & 0xffff) };
@@ -2329,13 +2529,20 @@ internal sealed partial class DockWindow : Window
         if (msg == 0x0021 && popupCount == 0) {  tracker.ObserveForeground(); return ((lp.ToInt64() >> 16) & 0xffff) == 0x0204 ? 1 : 3; } // Activate for a right-click menu; task clicks remain non-activating.
         return Native.DefSubclassProc(hwnd, msg, wp, lp);
     }
-    private PixelRect? AnimationTarget(nint window)
+    private PixelRect? AnimationTarget(nint window, TaskWindow? knownTask = null)
     {
-        var task = tracker.Describe(window);
-        int index = DockAnimationTarget.FindIndex(buttons.Select(b => b.Entry).ToArray(), window, task);
+        var task = knownTask ?? tracker.Describe(window);
+        int index = DockAnimationTarget.FindIndex(buttons.Select(b => b.Entry).ToArray(), window, MinimizedOnly || !Settings.CombinePinnedIconsWithRunningApplications ? null : task);
         var match = index >= 0 ? buttons[index] : default;
         if (match.Button == null || match.Button.ActualWidth <= 0) return task != null && (MinimizedOnly || Settings.GroupWindows) ? PendingMinimizeTarget(task) : null;
-        var point = match.Button.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+        if (!match.Button.IsLoaded || match.Button.XamlRoot != root.XamlRoot) return null;
+        Windows.Foundation.Point point;
+        try { point = match.Button.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point()); }
+        catch (System.Runtime.InteropServices.COMException ex)
+        {
+            Log.Write($"Animation target unavailable for HWND {window:X}: {ex}");
+            return null;
+        }
         int x = (hidden ? resting.Left : hostBounds.Left) + DockGeometry.Pixels(point.X, scale), y = (hidden ? resting.Top : hostBounds.Top) + DockGeometry.Pixels(point.Y, scale);
         int size = DockGeometry.Pixels(ButtonSize, scale);
         // Hidden docks keep the same animation destination as their resting icons.
@@ -2527,7 +2734,8 @@ internal sealed partial class DockWindow : Window
         if (entry.Item.IsDownloadedPin)
         {
             Menu(menu, "Open", () => LaunchMenuItem(entry.Item), entry.Item.CapturePin switch { CapturePinKind.Recording => "\uE8B2", CapturePinKind.Screenshot => "\uE91B", _ => "\uE737" });
-            var folderLabel = entry.Item.CapturePin switch { CapturePinKind.Recording => "Open Screen recordings folder", CapturePinKind.Screenshot => "Open Screenshots folder", _ => "Open Downloads folder" };
+            AddFileActions(menu, entry.Item.Target);
+            var folderLabel = entry.Item.CapturePin switch { CapturePinKind.Recording => "Open Screen recordings folder", CapturePinKind.Screenshot => "Open Screenshots folder", _ => "Open Downloads" };
             Menu(menu, folderLabel, () => TryAction(() => ShellService.Open(entry.Item.CapturePin == CapturePinKind.None ? Native.Downloads() : Path.GetDirectoryName(entry.Item.Target)!)), "\uE838");
             Menu(menu, "Unpin from dock", () => { UnpinItem(entry.Item); }, "\uE77A");
             return menu;
@@ -2584,7 +2792,7 @@ internal sealed partial class DockWindow : Window
         }
         else if (showWindowList && entry.IsPinned && entry.Windows.Count > 0)
         {
-            foreach (var window in entry.Windows) MenuWindow(menu, window, () => ShellService.Activate(window, false));
+            foreach (var window in entry.Windows) MenuWindow(menu, window, () => ActivateWithGenie(window, false));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         if (edgeBrowser) AddAdditionalCommands(menu, entry.Item);
@@ -2708,6 +2916,18 @@ internal sealed partial class DockWindow : Window
         return menu;
     }
     internal static FontIcon Glyph(string glyph, double fontSize = 16) => new() { Glyph = glyph, FontSize = fontSize };
+    internal void AddFileActions(MenuFlyout menu, string path)
+    {
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Menu(menu, "Cut", () => TryAction(() => ShellService.CopyToClipboard(path, move: true)), "\uE8C6");
+        Menu(menu, "Copy", () => TryAction(() => ShellService.CopyToClipboard(path, move: false)), "\uE8C8");
+        Menu(menu, "Delete", () => TryAction(() =>
+        {
+            ShellService.Recycle(Handle, new[] { path }, Settings.ConfirmContextMenuDelete);
+        }), "\uE74D");
+        menu.Items.Add(new MenuFlyoutSeparator());
+    }
+
     private static void Menu(MenuFlyout flyout, string text, Action action, string? glyph = null, double glyphSize = 16, FontFamily? font = null)
     {
         var icon = glyph == null ? null : Glyph(glyph, glyphSize);
@@ -2729,8 +2949,8 @@ internal sealed partial class DockWindow : Window
         bool pinnedBulkOptions = entry.IsPinned && !ShellService.OnlyAlwaysOnTopOptions(entry.Item) && !ShellService.IsXbox(entry.Item);
         if (pinnedBulkOptions || (separateRunningItem && bulkWindows.Length > 1))
         {
-            SubMenu(options, "Restore all windows", () => { foreach (var window in bulkWindows) ShellService.Activate(window, false); });
-            SubMenu(options, "Minimize all windows", () => { foreach (var window in bulkWindows) ShellService.Activate(window, true); });
+            SubMenu(options, "Restore all windows", () => { foreach (var window in bulkWindows) ActivateWithGenie(window, false); });
+            SubMenu(options, "Minimize all windows", () => { foreach (var window in bulkWindows) ActivateWithGenie(window, true); });
             if (bulkWindows.Length > 0)
                 SubMenu(options, "Close all windows", () => { foreach (var window in bulkWindows.Where(w => Native.IsWindow(w.Handle))) ShellService.Close(window); });
             options.Items.Add(new MenuFlyoutSeparator());
@@ -2792,6 +3012,12 @@ internal sealed partial class DockWindow : Window
         var nativeMenu = new ToggleMenuFlyoutItem { Text = "Menu", IsChecked = item.Folder.View == FolderView.Menu };
         nativeMenu.Click += (_, _) => { item.Folder.View = FolderView.Menu; Save(); PulseItem(item); };
         options.Items.Add(nativeMenu);
+        if (IsDownloads(item))
+        {
+            var fan = new ToggleMenuFlyoutItem { Text = "Fan", IsChecked = item.Folder.View == FolderView.Fan };
+            fan.Click += (_, _) => { item.Folder.View = FolderView.Fan; Save(); PulseItem(item); };
+            options.Items.Add(fan);
+        }
         if (!item.IsAutoUsbPin)
         {
             options.Items.Add(new MenuFlyoutSeparator());
@@ -2837,7 +3063,7 @@ internal sealed partial class DockWindow : Window
         {
             var tab = Native.FindWindowExW(target.Handle, 0, "ShellTabWindowClass", null);
             if (tab == 0) throw new InvalidOperationException("This File Explorer window does not support tabs.");
-            ShellService.Activate(target, false);
+            ActivateWithGenie(target, false);
             // Address the selected Explorer tab directly, without sending
             // keyboard input to whichever application currently has focus.
             if (!Native.PostMessage(tab, 0x0111, 0xA21B, 0))
@@ -2880,7 +3106,7 @@ internal sealed partial class DockWindow : Window
             });
         }
 
-        if (IsDownloads(item)) return ("Open Downloads folder", "\uE838");
+        if (IsDownloads(item)) return ("Open Downloads", "\uE838");
         return dockMenu ? ("Open", "\uEC50") : ("Open folder", "\uED25");
     }
 
@@ -2899,6 +3125,8 @@ internal sealed partial class DockWindow : Window
 
     internal static bool IsDownloads(DockItem item)
     {
+        if (item.Kind != ItemKind.Folder) return false;
+        if (string.Equals(item.Name, "Downloads", StringComparison.OrdinalIgnoreCase)) return true;
         try { return string.Equals(Path.GetFullPath(item.Target), Path.GetFullPath(Native.Downloads()), StringComparison.OrdinalIgnoreCase); }
         catch { return string.Equals(item.Name, "Downloads", StringComparison.OrdinalIgnoreCase); }
     }
@@ -2947,6 +3175,7 @@ internal sealed partial class DockWindow : Window
     public void StyleMenu(MenuFlyout menu)
     {
         var style = new Style(typeof(MenuFlyoutPresenter));
+        style.Setters.Add(new Setter(MenuFlyoutPresenter.IsDefaultShadowEnabledProperty, Settings.ShowFlyoutShadows));
         style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
         style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, Math.Min(560d, AvailablePopupWidth)));
         menu.MenuFlyoutPresenterStyle = style;
@@ -3002,7 +3231,7 @@ internal sealed partial class DockWindow : Window
     private void OpenWindows(DockEntry entry, FrameworkElement anchor)
     {
         var menu = new MenuFlyout(); TrackFlyout(menu);
-        foreach (var window in entry.Windows.Select(w => tracker.Describe(w.Handle)).OfType<TaskWindow>()) MenuWindow(menu, window, () => ShellService.Activate(window, false));
+        foreach (var window in entry.Windows.Select(w => tracker.Describe(w.Handle)).OfType<TaskWindow>()) MenuWindow(menu, window, () => ActivateWithGenie(window, false));
         ShowDockFlyout(menu, anchor);
     }
     private int folderOpenVersion;
@@ -3021,20 +3250,76 @@ internal sealed partial class DockWindow : Window
         finally { if (preparingFolderFlyout == version) preparingFolderFlyout = 0; }
         if (closing || version != folderOpenVersion || anchor.XamlRoot == null) { pane.Dispose(); return; }
         TrackFlyout(flyout, preserveMagnification: true);
+        if (item.ShowThumbnail || item.Folder.StackIcon)
+        {
+            flyout.Opened += (_, _) =>
+            {
+                expandedFan = flyout;
+                expandedFanItem = item.Id;
+                if (pane.IsFan || !Motion || !Settings.AnimateFolderFlyoutOpening) UpdateFanStack(item, Motion && Settings.AnimateFolderFlyoutOpening);
+
+            };
+            flyout.Closed += (_, _) =>
+            {
+                if (expandedFan != flyout) return;
+                expandedFan = null;
+                expandedFanItem = null;
+                UpdateFanStack(item);
+            };
+        }
+        if (pane.IsFan)
+        {
+            var presenter = new Style(typeof(FlyoutPresenter));
+            presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+            presenter.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Microsoft.UI.Colors.Transparent)));
+            presenter.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+            presenter.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0d));
+            presenter.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, AvailablePopupWidth));
+            presenter.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, AvailableFolderPopupHeight));
+            presenter.Setters.Add(new Setter(FlyoutPresenter.IsDefaultShadowEnabledProperty, false));
+            presenter.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="FlyoutPresenter">
+                    <ContentPresenter Content="{TemplateBinding Content}"/>
+                </ControlTemplate>
+                """)));
+            flyout.FlyoutPresenterStyle = presenter;
+            flyout.AreOpenCloseAnimationsEnabled = false;
+            flyout.Content = pane;
+            flyout.Opened += (_, _) => { if (Motion && Settings.AnimateFolderFlyoutOpening) pane.AnimateFan(anchor); };
+            bool exiting = false, allowClose = false;
+            flyout.Closing += async (_, args) =>
+            {
+                if (allowClose || closing || !Motion || !Settings.AnimateFolderFlyoutClosing || !anchor.IsLoaded || !pane.IsLoaded) return;
+                args.Cancel = true;
+                if (exiting) return;
+                exiting = true;
+                pane.IsHitTestVisible = false;
+                int duration = pane.AnimateFan(anchor, reverse: true);
+                await Task.Delay(duration);
+                allowClose = true;
+                if (flyout.IsOpen) flyout.Hide();
+            };
+            if (Vertical) AlignFolderFlyout(flyout, pane, anchor);
+            flyout.Closed += (_, _) => { flyout.Content = null; pane.Dispose(); };
+            var origin = anchor.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            double iconCenter = origin.X + anchor.ActualWidth / 2;
+            ShowDockFlyout(flyout, anchor, Vertical || !double.IsFinite(pane.Width) ? null : new Windows.Foundation.Point(iconCenter + pane.Width / 2 - pane.FanAnchorX, 0));
+            return;
+        }
         var folderBackdrop = new DockBackdrop();
         folderBackdrop.Apply(Settings, root.RequestedTheme, accessibility.HighContrast, uiSettings.AdvancedEffectsEnabled, uiSettings.GetColorValue(UIColorType.Background));
         flyout.SystemBackdrop = folderBackdrop;
         flyout.Closed += (_, _) => { flyout.SystemBackdrop = null; folderBackdrop.Dispose(); };
-        var style = new Style(typeof(FlyoutPresenter)); style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, AvailablePopupWidth + 50)); style.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, AvailableFolderPopupHeight + 32)); style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0))); flyout.FlyoutPresenterStyle = style;
+        var style = new Style(typeof(FlyoutPresenter)); style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, AvailablePopupWidth + 50)); style.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, item.Folder.View == FolderView.Grid ? AvailableGridPopupHeight + 2 : AvailableFolderPopupHeight + 32)); style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0))); style.Setters.Add(new Setter(FlyoutPresenter.IsDefaultShadowEnabledProperty, Settings.ShowFlyoutShadows)); flyout.FlyoutPresenterStyle = style;
         style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Microsoft.UI.Colors.Transparent)));
         style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, popupBorderBrush));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         // Hide presenter artwork until the native backdrop clip is initialized.
-        if (Motion) style.Setters.Add(new Setter(UIElement.OpacityProperty, 0d));
+        if (Motion && Settings.AnimateFolderFlyoutOpening) style.Setters.Add(new Setter(UIElement.OpacityProperty, 0d));
         flyout.Content = pane;
         AlignFolderFlyout(flyout, pane, anchor);
-        AnimateFolderFlyout(flyout, pane);
+        AnimateFolderFlyout(flyout, pane, returning => UpdateFanStack(item, lift: true, returning: returning));
         flyout.Closed += (_, _) =>
         {
             flyout.Content = null;
@@ -3057,6 +3342,7 @@ internal sealed partial class DockWindow : Window
             files = item.Folder.Sort switch
             {
                 FolderSort.Size => files.OrderBy(p => p.Exists ? p.Length : 0),
+                FolderSort.Created => files.OrderBy(p => p.CreationTimeUtc),
                 FolderSort.Modified => files.OrderBy(p => p.LastWriteTimeUtc),
                 FolderSort.Type => files.OrderBy(p => p.Extension, StringComparer.CurrentCultureIgnoreCase),
                 _ => files.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -3074,12 +3360,24 @@ internal sealed partial class DockWindow : Window
                 if (label.Length > 48) label = label[..45].TrimEnd() + "...";
                 var entry = new MenuFlyoutItem { Text = label, Icon = icon };
                 entry.Click += (_, _) => TryAction(() => ShellService.Open(path));
+                var actions = new MenuFlyout();
+                StyleMenu(actions);
+                Menu(actions, "Open", () => TryAction(() => ShellService.Open(path)), row.IsFolder ? "\uE8DA" : "\uE8E5");
+                AddFileActions(actions, path);
+                Menu(actions, IsDownloads(item) ? "Open Downloads" : "Open containing folder",
+                    () => TryAction(() => ShellService.Open(item.Target)), "\uE838");
+                entry.ContextFlyout = actions;
                 menu.Items.Add(entry);
                 ShellTooltips.Attach(entry, path);
                 _ = LoadFolderMenuIcon(icon, path);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write(ex); }
+        if (IsDownloads(item) && !item.Folder.Descending && menu.Items.LastOrDefault() is MenuFlyoutItem last)
+            menu.Opened += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (last.IsLoaded) last.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 1, AnimationDesired = false });
+            });
         return menu;
     }
     private async Task LoadFolderMenuIcon(ImageIcon icon, string path)
@@ -3182,24 +3480,28 @@ internal sealed partial class DockWindow : Window
          settingsWindow.Activate(); Reconcile();
     }
     private void ShowAppPicker() { if (MonitorOverride != null) { App.Dock?.ShowAppPicker(); return; } ShowSettings(); settingsWindow!.ShowApps(); }
-    internal ItemPropertiesWindow EditItem(DockItem item)
+    internal void ShowAdvancedItem(string key)
     {
-        if (propertiesWindow != null)
+        var owner = App.Dock ?? this;
+        owner.ShowSettingsForDisplay(DisplayIdentity);
+        owner.settingsWindow!.ShowAdvancedItem(key);
+    }
+    internal ItemPropertiesWindow EditItem(DockItem item, string? key = null)
+    {
+        key ??= SettingsWindow.AdvancedKey(item) ?? (item.Kind switch { ItemKind.StartMenu => "start", ItemKind.TaskView => "taskview", ItemKind.Search => "search", _ => null });
+        string id = key ?? item.Id;
+        if (propertyEditors.TryGetValue(id, out var existing))
         {
-            var handle = WinRT.Interop.WindowNative.GetWindowHandle(propertiesWindow);
+            var handle = WinRT.Interop.WindowNative.GetWindowHandle(existing);
             if (Native.IsIconic(handle)) Native.ShowWindow(handle, 9);
-             propertiesWindow.Activate();
+            existing.Activate();
             Native.SetForegroundWindow(handle);
-            return propertiesWindow;
+            return existing;
         }
-        var editor = new ItemPropertiesWindow(this, item);
-        propertiesWindow = editor;
-        editor.Closed += (_, _) =>
-        {
-            if (!ReferenceEquals(propertiesWindow, editor)) return;
-            propertiesWindow = null;
-        };
-         editor.Activate();
+        var editor = new ItemPropertiesWindow(this, item, key);
+        propertyEditors[id] = editor;
+        editor.Closed += (_, _) => propertyEditors.Remove(id);
+        editor.Activate();
         return editor;
     }
     public void TryAction(Action action)
@@ -3212,7 +3514,7 @@ internal sealed partial class DockWindow : Window
     {
         try
         {
-            var window = new Window { Title = title };
+            var window = new Window { Title = title, SystemBackdrop = new MicaBackdrop() };
             IconResources.SetWindowIcon(window);
             var panel = new StackPanel { Padding = new Thickness(24, 24, 24, 16), Spacing = 20 };
             panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
@@ -3220,13 +3522,6 @@ internal sealed partial class DockWindow : Window
             close.Click += (_, _) => window.Close();
             panel.Children.Add(close);
             var chrome = new WindowChrome(window, panel, root.ActualTheme);
-            void UpdateMessageBackground()
-            {
-                byte shade = chrome.Root.ActualTheme == ElementTheme.Dark ? (byte)0x2C : (byte)0xFC;
-                panel.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, shade, shade, shade));
-            }
-            UpdateMessageBackground();
-            chrome.Root.ActualThemeChanged += (_, _) => UpdateMessageBackground();
             var appWindow = window.AppWindow;
             if (appWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             {
@@ -3262,6 +3557,10 @@ internal sealed partial class DockWindow : Window
         if (closing) return;
         // Stop delayed work and external notifications before disposing visuals.
         closing = true;
+        volumeIdle.Stop();
+        ClearWheelSessions();
+        RestoreGenieHighlights();
+        ClearAttentionHighlights();
         fullscreenIdleResumeTimer.Stop();
         UnsubscribeSystemThemeEvents();
         ClearShellAnimatedIcons(); usbPinTimer.Stop(); StopRowTransition(); StopIndicatorAnimations(); StopHoverRendering(); downloadPinTimer.Stop(); downloadChangeTimer.Stop(); foreach (var watcher in downloadPinWatchers.Values) watcher.Dispose(); downloadPinWatchers.Clear(); downloadTrackers.Clear(); visibilityTimer.Stop(); reconcileTimer.Stop(); safetyTimer.Stop(); themeTimer.Stop(); recycleTimer.Stop();

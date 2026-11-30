@@ -55,6 +55,15 @@ internal static class Native
         }
         catch { return false; }
     }
+    public static bool IsDesktopSwitchPreview(nint hwnd)
+    {
+        var cls = Class(hwnd);
+        if (cls != "VirtualDesktopHotkeySwitcher" && cls != "VirtualDesktopSlideAnimation"
+            && Title(hwnd) != "Virtual desktop hotkey switching preview") return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return Path.GetFileName(ProcessPath(pid)).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool IsTaskViewWindow(nint hwnd)
     {
         if (hwnd == 0 || Class(hwnd) is not ("XamlExplorerHostIslandWindow" or "MultitaskingViewFrame")) return false;
@@ -98,9 +107,11 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct SHFILEINFO { public nint Icon; public int IconIndex; public uint Attributes; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] public string DisplayName; [MarshalAs(UnmanagedType.ByValTStr,SizeConst=80)] public string TypeName; }
     [StructLayout(LayoutKind.Sequential)] public struct SHQUERYRBINFO { public int Size; public long Bytes, Items; }
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct SHFILEOPSTRUCT { public nint Window; public uint Func; public string From; public string? To; public ushort Flags; [MarshalAs(UnmanagedType.Bool)] public bool Aborted; public nint Mappings; public string? Title; }
+    [DllImport("user32.dll")] internal static extern bool EnumChildWindows(nint parent, EnumWindowsProc callback, nint data);
     public delegate bool EnumWindowsProc(nint hwnd, nint param);
     public delegate bool MonitorProc(nint monitor, nint dc, ref RECT rect, nint data);
     public delegate nint SubclassProc(nint hwnd, uint msg, nuint wparam, nint lparam, nuint id, nuint data);
+    [DllImport("dwmapi.dll")] internal static extern int DwmFlush();
     public delegate void WinEventProc(nint hook, uint evt, nint hwnd, int obj, int child, uint thread, uint time);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, nint data);
     [DllImport("user32.dll")] public static extern nint MonitorFromWindow(nint hwnd, uint flags);
@@ -121,6 +132,7 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint LoadCursor(nint instance, nint cursor);
     [DllImport("user32.dll")] public static extern nint SetCursor(nint cursor);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] public static extern uint GetCaretBlinkTime();
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
     [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool GetMonitorInfo(nint monitor, ref MONITORINFOEX info);
@@ -149,8 +161,39 @@ internal static class Native
     // Validate the resulting position; patched shells may not implement it.
     public static bool SetTaskbarEdge(nint window, uint edge) =>
         SendMessageTimeout(window, 0x0400 + 0x1CA, 6, (nint)edge, 2, 1000, out _) != 0;
+    private static readonly uint GenieCapabilityMessage = RegisterWindowMessage("WinMac.Dock.GenieCanAnimate.v3");
+    internal static bool CanAnimateGenie(nint window, bool minimize) =>
+        GenieCapabilityMessage != 0 && SendMessageTimeout(window, GenieCapabilityMessage, minimize ? 1u : 0u,
+            0, 3, 50, out var result) != 0 && result == 1;
+    [DllImport("user32.dll")] internal static extern uint GetDoubleClickTime();
     public static void BroadcastWorkAreaChange() => SendMessageTimeoutText(0xffff, 0x001A, 0x002F, "TraySettings", 2, 200, out _);
     [DllImport("user32.dll", EntryPoint="GetClassLongPtrW")] private static extern nint GetClassLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW", SetLastError = true)]
+    private static extern nint SetClassLongPtr(nint hwnd, int index, nint value);
+
+    // USER creates class shadows when a top-level window is shown. Scope the
+    // class override to the synchronous show so other WinUI windows keep
+    // their registered style, including Settings and Properties.
+    internal static void RefreshDockClassShadow(nint hwnd, bool enabled)
+    {
+        const int classStyle = -26;
+        const long dropShadow = 0x00020000;
+        long original = GetClassLongPtr(hwnd, classStyle).ToInt64();
+        if ((original & dropShadow) == 0 || !IsWindowVisible(hwnd)) return;
+        ShowWindow(hwnd, 0);
+        ShowDockSurface(hwnd, enabled);
+    }
+
+    internal static void ShowDockSurface(nint hwnd, bool shadow)
+    {
+        const int classStyle = -26;
+        const long dropShadow = 0x00020000;
+        long original = GetClassLongPtr(hwnd, classStyle).ToInt64();
+        bool suppress = !shadow && (original & dropShadow) != 0;
+        if (suppress) SetClassLongPtr(hwnd, classStyle, (nint)(original & ~dropShadow));
+        try { ShowWindow(hwnd, 8); } // SW_SHOWNA keeps keyboard focus where it was.
+        finally { if (suppress) SetClassLongPtr(hwnd, classStyle, (nint)original); }
+    }
     [DllImport("user32.dll")] public static extern nint CopyIcon(nint icon);
     public static nint WindowIcon(nint hwnd)
     {
@@ -181,6 +224,8 @@ internal static class Native
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowCompositionAttribute(nint hwnd, ref WindowCompositionAttributeData data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    internal static extern int MessageBoxW(nint owner, string message, string caption, uint flags);
     internal static unsafe bool ExcludeFromDesktopPeek(nint window, bool excluded)
     {
         int value = excluded ? 1 : 0;
@@ -196,6 +241,17 @@ internal static class Native
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint value);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(nint window, nint region, bool redraw);
     [DllImport("gdi32.dll")] private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetLayeredWindowAttributes(nint window, uint colorKey, byte alpha, uint flags);
+    internal static void SetDockLayered(nint window, bool layered)
+    {
+        const long layeredStyle = 0x00080000L;
+        long style = GetWindowLongPtrW(window, -20).ToInt64();
+        SetWindowLongPtrW(window, -20, (nint)(layered ? style | layeredStyle : style & ~layeredStyle));
+        if (layered && !SetLayeredWindowAttributes(window, 0, 255, 2))
+            Log.Write(new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+        SetWindowPos(window, 0, 0, 0, 0, 0, 0x37);
+    }
     public static void ClearDockRegion(nint window) => SetWindowRgn(window, 0, true);
     public static void SetDockRegion(nint window, PixelRect bounds, int radius = 0)
     {
@@ -240,11 +296,12 @@ internal static class Native
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint dc);
     [DllImport("user32.dll")] private static extern int FillRect(nint dc, ref RECT rect, nint brush);
 
-    public static void ConfigureCompositedClient(nint hwnd)
+    public static void ConfigureCompositedClient(nint hwnd, bool? showShadow = null)
     {
         // Transparent hover hosts have no native frame. The material window
         // retains WS_THICKFRAME and stays unregioned for its native DWM shadow.
-        var rendering = (GetWindowLongPtrW(hwnd, -16).ToInt64() & 0x00040000L) != 0 ? 2 : 1;
+        bool renderFrame = showShadow ?? ((GetWindowLongPtrW(hwnd, -16).ToInt64() & 0x00040000L) != 0);
+        var rendering = renderFrame ? 2 : 1;
         DwmSetWindowAttribute(hwnd, 2, ref rendering, 4);
         var margins = rendering == 2 ? new GlassMargins { Left = 1, Right = 1, Top = 1, Bottom = 1 } : new GlassMargins();
         DwmExtendFrameIntoClientArea(hwnd, ref margins);

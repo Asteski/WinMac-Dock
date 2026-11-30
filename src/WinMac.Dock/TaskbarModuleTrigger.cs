@@ -190,6 +190,57 @@ internal sealed class TaskbarButtonClient : IDisposable
         finally { Release(pattern); Release(button); Release(condition); Release(root); }
     }
 
+    [ComImport, Guid("14314595-B4BC-4055-95F2-58F2E42C9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUIAutomationElementArray
+    {
+        int Length { get; }
+        IUIAutomationElement GetElement(int index);
+    }
+
+    internal static PixelRect? TaskBounds(nint tray, TaskWindow task)
+    {
+        using var client = new TaskbarButtonClient();
+        var api = client.automation = (IUIAutomation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E"))!)!;
+        var root = api.ElementFromHandle(tray);
+        PixelRect? best = null;
+        int score = 0;
+        var executable = Path.GetFileNameWithoutExtension(task.ExecutablePath);
+        try
+        {
+            foreach (int type in new[] { 50000, 50007 })
+            {
+                var condition = api.CreatePropertyCondition(30003, type);
+                try
+                {
+                    var elements = root.FindAll(4, condition);
+                    try
+                    {
+                        for (int i = 0, count = elements.Length; i < count; i++)
+                        {
+                            var element = elements.GetElement(i);
+                            try
+                            {
+                                string name = element.GetCurrentPropertyValue(30005) as string ?? "";
+                                string id = element.GetCurrentPropertyValue(30011) as string ?? "";
+                                int rank = name.Equals(task.Title, StringComparison.OrdinalIgnoreCase) ? 4 :
+                                    task.AppUserModelId.Length > 0 && id.Contains(task.AppUserModelId, StringComparison.OrdinalIgnoreCase) ? 3 :
+                                    name.Length > 2 && task.Title.Contains(name, StringComparison.OrdinalIgnoreCase) ? 2 :
+                                    executable.Length > 1 && (id.Contains(executable, StringComparison.OrdinalIgnoreCase) || name.StartsWith(executable, StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
+                                if (rank <= score || element.GetCurrentPropertyValue(30001) is not double[] { Length: 4 } r || r[2] <= 0 || r[3] <= 0) continue;
+                                best = new((int)r[0], (int)r[1], (int)(r[0] + r[2]), (int)(r[1] + r[3]));
+                                score = rank;
+                            }
+                            finally { Release(element); }
+                        }
+                    }
+                    finally { Release(elements); }
+                }
+                finally { Release(condition); }
+            }
+        }
+        finally { Release(root); }
+        return best;
+    }
     private void ClearButtons()
     {
         foreach (var button in buttons.Values) Release(button);
@@ -225,8 +276,8 @@ internal sealed class TaskbarButtonClient : IDisposable
     {
         void SetFocus(); void GetRuntimeId();
         IUIAutomationElement? FindFirst(int scope, [MarshalAs(UnmanagedType.Interface)] object condition);
-        void FindAll(); void FindFirstBuildCache(); void FindAllBuildCache(); void BuildUpdatedCache();
-        void GetCurrentPropertyValue(); void GetCurrentPropertyValueEx(); void GetCachedPropertyValue(); void GetCachedPropertyValueEx();
+        IUIAutomationElementArray FindAll(int scope, [MarshalAs(UnmanagedType.Interface)] object condition); void FindFirstBuildCache(); void FindAllBuildCache(); void BuildUpdatedCache();
+        [return: MarshalAs(UnmanagedType.Struct)] object GetCurrentPropertyValue(int propertyId); void GetCurrentPropertyValueEx(); void GetCachedPropertyValue(); void GetCachedPropertyValueEx();
         void GetCurrentPatternAs(); void GetCachedPatternAs();
         [return: MarshalAs(UnmanagedType.IUnknown)] object? GetCurrentPattern(int patternId);
     }

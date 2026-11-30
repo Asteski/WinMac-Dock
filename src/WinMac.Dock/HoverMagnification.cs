@@ -244,14 +244,11 @@ internal sealed partial class DockWindow
             {
                 slot.GroupIndicator = badge; slot.GroupParent = badgeParent; slot.GroupMargin = badge.Margin;
                 var badgeOrigin = badge.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
-                var itemOrigin = badgeParent.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
                 slot.GroupOrigin = badgeOrigin;
                 slot.GroupTextOrigin = ((TextBlock)badge.Child).TransformToVisual(badge).TransformPoint(new Windows.Foundation.Point());
-                double inset = Math.Max(0, -DisplaySpacing) / 2d;
-                double insetX = Vertical ? 0 : inset, insetY = Vertical ? inset : 0;
-                slot.GroupInsets = new Thickness(slot.IconOrigin.X - itemOrigin.X - insetX, slot.IconOrigin.Y - itemOrigin.Y - insetY,
-                    itemOrigin.X + badgeParent.ActualWidth - insetX - slot.IconOrigin.X - DisplayIconSize,
-                    itemOrigin.Y + badgeParent.ActualHeight - insetY - slot.IconOrigin.Y - DisplayIconSize);
+                slot.GroupInsets = new Thickness(slot.IconOrigin.X - badgeOrigin.X, slot.IconOrigin.Y - badgeOrigin.Y,
+                    badgeOrigin.X + badge.Width - slot.IconOrigin.X - DisplayIconSize,
+                    badgeOrigin.Y + badge.Height - slot.IconOrigin.Y - DisplayIconSize);
                 badgeParent.Children.Remove(badge); badge.Margin = new Thickness(0);
                 slot.GroupCarrier = new Grid { Width = badge.Width, Height = badge.Height, RenderTransform = slot.GroupShift };
                 slot.GroupCarrier.Children.Add(badge); hoverArtwork.Children.Add(slot.GroupCarrier);
@@ -307,9 +304,11 @@ internal sealed partial class DockWindow
                 }
             }
         }
+        var capacities = children.Select(child => laidOutSpanning && child.Tag is DockEntry { Item: { Kind: ItemKind.Spacer, ExpandSpacer: true } }
+            ? Math.Max(0, DragElementLength(child) - ButtonSize) : 0).ToArray();
         hoverWave = new MagnificationWave(children.Select(DragElementLength).ToArray(),
-            children.Select(OccupiesIconSlot).ToArray(), DisplaySpacing);
-        hoverAvailableExpansion = Math.Max(0, (Vertical ? hostBounds.Height : hostBounds.Width) / scale - rowContent - rowStart - rowEnd);
+            children.Select(OccupiesIconSlot).ToArray(), DisplaySpacing, capacities);
+        hoverAvailableExpansion = hoverWave.TotalSpacerCapacity + Math.Max(0, (Vertical ? hostBounds.Height : hostBounds.Width) / scale - rowContent - rowStart - rowEnd);
         hoverLayoutStamp = CaptureHoverLayout();
     }
     private static Grid? CreateThumbnailHoverProxy(Grid tile)
@@ -426,8 +425,19 @@ internal sealed partial class DockWindow
             for (int i = 0; i < hoverSlots.Length; i++)
             {
                 var slot = hoverSlots[i];
-                double offset = growthBefore + hoverWave.Growth[i] / 2 - HoverAnchor * expansion;
-                growthBefore += hoverWave.Growth[i];
+                double contraction = hoverWave.SpacerContraction(i, expansion);
+                double offset = growthBefore + hoverWave.Growth[i] / 2 - HoverAnchor * Math.Max(0, expansion - hoverWave.TotalSpacerCapacity);
+                growthBefore += hoverWave.Growth[i] - contraction;
+                if (slot.Element.Tag is DockEntry { Item: { Kind: ItemKind.Spacer, ExpandSpacer: true } })
+                {
+                    if (contraction > 0)
+                    {
+                        slot.Element.Clip ??= new RectangleGeometry();
+                        slot.Element.Clip.Rect = new(0, 0, Math.Max(0, slot.Element.ActualWidth - (Vertical ? 0 : contraction)),
+                            Math.Max(0, slot.Element.ActualHeight - (Vertical ? contraction : 0)));
+                    }
+                    else slot.Element.Clip = null;
+                }
                 slot.Shift.X = slot.LayoutShiftX + (Vertical ? 0 : offset);
                 slot.Shift.Y = slot.LayoutShiftY + (Vertical ? offset : 0);
                 if (slot.Element is Border separator)
@@ -457,7 +467,6 @@ internal sealed partial class DockWindow
                         slot.GroupShift.Y = (bottom ? slot.HitBounds.Bottom + slot.GroupInsets.Bottom - badge.Height : slot.HitBounds.Top - topInset) - slot.GroupOrigin.Y;
                     }
                     bool downloadedIndicator = slot.Element is Button downloadButton && downloadIndicators.ContainsKey(downloadButton);
-                    if (downloadedIndicator && slot.Indicator != null) slot.Indicator.Width = AutomaticIndicatorWidth;
                     double indicatorX = Vertical && (downloadedIndicator || Settings.ForceIndicatorsToItemBase) ? (PositionEdge == DockEdge.Left ? 1 : -1) * hoverWave.Growth[i] / 2 : 0;
                     double indicatorY = downloadedIndicator || Settings.ForceIndicatorsToItemBase ? (Vertical ? hoverWave.Growth[i] / 2 : PositionEdge == DockEdge.Top ? hoverWave.Growth[i] : 0) : 0;
                     if (slot.IndicatorCarrier != null && slot.Indicator != null)
@@ -532,6 +541,7 @@ internal sealed partial class DockWindow
         foreach (var slot in hoverSlots)
         {
             slot.Shift.X = slot.Shift.Y = 0;
+            if (slot.Element.Tag is DockEntry { Item: { Kind: ItemKind.Spacer, ExpandSpacer: true } }) slot.Element.Clip = null;
             if (slot.Visual != null) slot.Visual.Scale = new(1, 1, 1);
             if (slot.UsesArtworkProxy && slot.Icon != null)
             {
@@ -547,7 +557,6 @@ internal sealed partial class DockWindow
             if (slot.Indicator != null && slot.IndicatorCarrier != null && slot.IndicatorParent != null)
             {
                 slot.IndicatorCarrier.Children.Remove(slot.Indicator); hoverArtwork.Children.Remove(slot.IndicatorCarrier);
-                if (slot.Element is Button downloadButton && downloadIndicators.ContainsKey(downloadButton)) slot.Indicator.Width = AutomaticIndicatorWidth;
                 slot.Indicator.Margin = slot.IndicatorMargin; slot.Indicator.HorizontalAlignment = slot.IndicatorHorizontal; slot.Indicator.VerticalAlignment = slot.IndicatorVertical;
                 slot.IndicatorParent.Children.Insert(Math.Min(slot.IndicatorIndex, slot.IndicatorParent.Children.Count), slot.Indicator);
             }

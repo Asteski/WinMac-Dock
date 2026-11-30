@@ -70,7 +70,7 @@ internal sealed partial class DockWindow
             composed = true;
         };
         item.LayoutUpdated += (_, _) => ToolTipService.SetToolTip(item, titleBlock?.IsTextTrimmed == true ? window.Title : null);
-        item.Click += (_, _) => ShellService.Activate(window, minimize);
+        item.Click += (_, _) => ActivateWithGenie(window, minimize);
         menu.Items.Add(item);
     }
 }

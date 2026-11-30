@@ -8,6 +8,59 @@ internal sealed partial class DockWindow
 {
     private Window? materialWindow;
     private Grid? materialRoot;
+    private readonly Canvas genieHighlights = new() { IsHitTestVisible = false };
+    private readonly Dictionary<Border, (Grid Source, Grid Host, int Index)> genieHighlightSlots = [];
+
+    private void RestoreGenieHighlights()
+    {
+        foreach (var (tile, slot) in genieHighlightSlots.Reverse())
+        {
+            slot.Host.Children.Remove(tile);
+            slot.Source.Children.Insert(Math.Min(slot.Index, slot.Source.Children.Count), tile);
+        }
+        genieHighlightSlots.Clear();
+        genieHighlights.Children.Clear();
+        root.LayoutUpdated -= LocateGenieHighlights;
+    }
+
+    private void SyncGenieHighlights()
+    {
+        if (!originalGenieActive || materialRoot == null)
+        {
+            if (genieHighlightSlots.Count > 0) RestoreGenieHighlights();
+            return;
+        }
+        bool attach = genieHighlightSlots.Count == 0;
+        foreach (var tile in taskbarHighlights.Values.Concat(attentionHighlights.Values))
+        {
+            if (genieHighlightSlots.ContainsKey(tile) || tile.Parent is not Grid source) continue;
+            var host = new Grid { IsHitTestVisible = false };
+            int index = source.Children.IndexOf(tile);
+            source.Children.Remove(tile);
+            host.Children.Add(tile);
+            genieHighlights.Children.Add(host);
+            genieHighlightSlots.Add(tile, (source, host, index));
+        }
+        if (attach && genieHighlightSlots.Count > 0) root.LayoutUpdated += LocateGenieHighlights;
+        LocateGenieHighlights(null, null);
+    }
+
+    private void LocateGenieHighlights(object? sender, object? args)
+    {
+        if (!materialVisible || closing) return;
+        foreach (var slot in genieHighlightSlots.Values)
+        {
+            var source = slot.Source;
+            if (!source.IsLoaded || source.XamlRoot != root.XamlRoot) continue;
+            var box = source.TransformToVisual(root).TransformBounds(new(0, 0, source.ActualWidth, source.ActualHeight));
+            double x = box.X + (hostBounds.Left - materialHostBounds.Left) / scale;
+            double y = box.Y + (hostBounds.Top - materialHostBounds.Top) / scale;
+            if (Canvas.GetLeft(slot.Host) != x) Canvas.SetLeft(slot.Host, x);
+            if (Canvas.GetTop(slot.Host) != y) Canvas.SetTop(slot.Host, y);
+            if (slot.Host.Width != box.Width) slot.Host.Width = box.Width;
+            if (slot.Host.Height != box.Height) slot.Host.Height = box.Height;
+        }
+    }
     private readonly Border materialOutline = new() { IsHitTestVisible = false };
     private DockBackdrop? materialBackdrop;
     private nint materialHandle;
@@ -17,6 +70,7 @@ internal sealed partial class DockWindow
     private PixelRect? materialClip;
     private int materialClipRadius;
     private bool materialVisible;
+    private bool? materialShadow;
     private uint orderedSurfaceBand;
     private readonly Canvas hoverArtwork = new() { IsHitTestVisible = false };
     private bool HoverEnvelope => !dockOverflow;
@@ -49,11 +103,13 @@ internal sealed partial class DockWindow
         materialRoot = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         Canvas.SetZIndex(materialOutline, 1);
         materialRoot.Children.Add(materialOutline);
+        Canvas.SetZIndex(genieHighlights, 2);
+        materialRoot.Children.Add(genieHighlights);
         materialWindow = new Window { Title = "WinMac Dock material surface", Content = materialRoot };
         materialHandle = WinRT.Interop.WindowNative.GetWindowHandle(materialWindow);
         Native.RegisterPassiveWindow(materialHandle);
         var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)materialWindow.AppWindow.Presenter;
-        presenter.SetBorderAndTitleBar(false, false); presenter.IsResizable = true;
+        presenter.SetBorderAndTitleBar(false, false); presenter.IsResizable = Settings.ShowDockShadow;
         presenter.IsMaximizable = false; presenter.IsMinimizable = false; presenter.IsAlwaysOnTop = true;
         materialWindow.AppWindow.IsShownInSwitchers = false;
         var style = Native.GetWindowLongPtrW(materialHandle, -20).ToInt64();
@@ -66,7 +122,7 @@ internal sealed partial class DockWindow
         {
             if (msg == 0x0083) return 0;
             if (msg == 0x0014 && Native.ClearCompositedClient(hwnd, (nint)wp)) return 1;
-            if (msg == 0x031E) Native.ConfigureCompositedClient(hwnd);
+            if (msg == 0x031E) Native.ConfigureCompositedClient(hwnd, Settings.ShowDockShadow);
             if (msg == 0x0047 && initialized && !closing && requestedTaskViewBand != orderedSurfaceBand) DispatcherQueue.TryEnqueue(SyncSurfaceBandOrder);
             return Native.DefSubclassProc(hwnd, msg, wp, lp);
         };
@@ -81,6 +137,22 @@ internal sealed partial class DockWindow
     private void ApplyMaterialSurface(Windows.UI.Color contrastColor)
     {
         EnsureMaterialSurface();
+        bool showShadow = Settings.ShowDockShadow;
+        if (materialShadow != showShadow)
+        {
+            materialShadow = showShadow;
+            ((Microsoft.UI.Windowing.OverlappedPresenter)materialWindow!.AppWindow.Presenter).IsResizable = showShadow;
+            var frame = Native.GetWindowLongPtrW(materialHandle, -16).ToInt64();
+            const long thickFrame = 0x00040000L;
+            Native.SetWindowLongPtrW(materialHandle, -16, (nint)(showShadow ? frame | thickFrame : frame & ~thickFrame));
+            Native.SetDockLayered(materialHandle, !showShadow);
+            Native.RefreshDockClassShadow(materialHandle, showShadow);
+            Native.RefreshDockClassShadow(Handle, showShadow);
+            // The input window extends beyond the panel during magnification.
+            // Preserve its per-pixel alpha independently of the material's shadow.
+            Native.ConfigureCompositedClient(Handle);
+            materialClip = null;
+        }
         // The interactive window is always transparent. Native Mica/Acrylic
         // stays on the same backing surface at rest, entry, hover, and exit.
         backdrop.DetachForOverlay();
@@ -92,6 +164,7 @@ internal sealed partial class DockWindow
             : (byte)Math.Round(Settings.TintStrength * 255d / 100);
         materialRoot!.Background = new SolidColorBrush(tint);
         materialBackdrop!.Apply(Settings, root.RequestedTheme, accessibility.HighContrast, uiSettings.AdvancedEffectsEnabled, contrastColor);
+        Native.ConfigureCompositedClient(materialHandle, showShadow);
     }
 
     private void PaintMaterialSurface(double expansion)
@@ -144,10 +217,11 @@ internal sealed partial class DockWindow
             // The backdrop has its own HWND and DWM corner preference.
             if (materialClip == null || (materialClipRadius == 0) != (radius == 0))
             {
-                int cornerPreference = radius == 0 ? 1 : 0; // DWMWCP_DONOTROUND / DWMWCP_DEFAULT
+                int cornerPreference = radius == 0 || materialShadow != true ? 1 : 2; // The window region supplies shadowless corners.
                 Native.DwmSetWindowAttribute(materialHandle, 33, ref cornerPreference, 4);
             }
-            Native.SetDockRegion(materialHandle, clip, radius);
+            if (materialShadow == true) Native.ClearDockRegion(materialHandle);
+            else Native.SetDockRegion(materialHandle, clip, radius);
             materialClip = clip;
             materialClipRadius = radius;
         }
@@ -161,8 +235,9 @@ internal sealed partial class DockWindow
             materialRoot.Height = surface.Height / scale;
             // Preserve the overlapping client pixels during resize. Discarding
             // them can expose a blank strip before the backdrop presents.
+            if (!materialVisible) Native.ShowDockSurface(materialHandle, Settings.ShowDockShadow);
             Native.SetWindowPos(materialHandle, Handle, surface.Left, surface.Top, surface.Width, surface.Height,
-                0x10u | 0x400u | (materialVisible ? 0x4u : 0x40u));
+                0x10u | 0x400u | (materialVisible ? 0x4u : 0u));
 
             materialVisible = true;
         }

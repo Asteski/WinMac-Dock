@@ -66,7 +66,21 @@ internal sealed partial class DockWindow
             clone.Opacity = 1;
             // Thin separators must use the same direct Border rasterization
             // as the live row, rather than being resampled by a Viewbox.
-            FrameworkElement view = key.StartsWith("divider:", StringComparison.Ordinal) ? clone
+            bool badge = key.EndsWith(":badge", StringComparison.Ordinal);
+            if (badge && element is Border { Child: TextBlock label } && clone is Border { Child: TextBlock copy } badgeCopy)
+            {
+                // Preserve the live text origin when the row switches to animation artwork.
+                var origin = label.TransformToVisual(element).TransformPoint(new Windows.Foundation.Point());
+                var canvas = new Canvas();
+                badgeCopy.Child = canvas;
+                copy.FontFamily = label.FontFamily;
+                copy.Width = label.Width;
+                copy.Height = label.Height;
+                Canvas.SetLeft(copy, origin.X);
+                Canvas.SetTop(copy, origin.Y);
+                canvas.Children.Add(copy);
+            }
+            FrameworkElement view = badge || key.StartsWith("divider:", StringComparison.Ordinal) ? clone
                 : new Viewbox { Child = clone, Stretch = Stretch.Fill, IsHitTestVisible = false };
             view.IsHitTestVisible = false;
             sprites.Add(new(key, view, bounds, element.Opacity));

@@ -39,7 +39,7 @@ internal sealed class MinimizedTaskbarTabs : IDisposable
         if (!SameWindow(window, pid)) return true;
         // A window that subsequently hides itself (for example to its own
         // notification icon) must not gain a ghost taskbar tab on release.
-        if (!Native.IsWindowVisible(window)) { Native.RemovePropW(window, Marker); return true; }
+        if (!Native.IsWindowVisible(window) || (Native.GetWindowLongPtrW(window, -16).ToInt64() & 0x40000000) != 0) { Native.RemovePropW(window, Marker); return true; }
         try
         {
             if (Taskbar.AddTab(window) < 0) return false;
@@ -62,16 +62,40 @@ internal sealed class MinimizedTaskbarTabs : IDisposable
             return true;
         }, 0);
     }
+    private long nextFrameRefresh;
     internal void Sync(DockSettings settings, IReadOnlyList<TaskWindow> tasks)
     {
         bool enabled = settings.RedirectWindowAnimations && settings.ShowMinimizedApplicationsOnly;
         var eligible = tasks.Where(w => enabled && w.Minimized).Select(w => w.Handle).ToHashSet();
+        // Explorer can keep the outer frame tab while the tracker represents its hosted app.
+        if (enabled)
+            Native.EnumWindows((hwnd, _) =>
+            {
+                if (Native.IsIconic(hwnd) && Native.Class(hwnd) == "ApplicationFrameWindow" &&
+                    Native.IsWindowOnCurrentVirtualDesktop(hwnd)) eligible.Add(hwnd);
+                return true;
+            }, 0);
+        var hostedTabs = new HashSet<nint>();
+        foreach (var frame in eligible.Where(w => Native.Class(w) == "ApplicationFrameWindow"))
+        {
+            Native.GetWindowThreadProcessId(frame, out var hostPid);
+            Native.EnumChildWindows(frame, (child, _) =>
+            {
+                Native.GetWindowThreadProcessId(child, out var appPid);
+                if (appPid != hostPid && Native.Class(child) == "Windows.UI.Core.CoreWindow") hostedTabs.Add(child);
+                return true;
+            }, 0);
+        }
+        eligible.UnionWith(hostedTabs);
         foreach (var pair in removed.ToArray())
             if (!eligible.Contains(pair.Key) && Restore(pair.Key, pair.Value)) removed.Remove(pair.Key);
+        bool refreshFrames = Environment.TickCount64 >= nextFrameRefresh;
+        if (refreshFrames) nextFrameRefresh = Environment.TickCount64 + 1000;
         foreach (var window in eligible)
         {
             Native.GetWindowThreadProcessId(window, out var pid);
-            if (removed.TryGetValue(window, out var previous) && previous == pid && !replay) continue;
+            if (removed.TryGetValue(window, out var previous) && previous == pid && !replay &&
+                !(refreshFrames && (hostedTabs.Contains(window) || Native.Class(window) == "ApplicationFrameWindow"))) continue;
             // Don't remove a tab without a recoverable marker, including when
             // Windows denies access to a higher-integrity application.
             if (!Native.SetPropW(window, Marker, (nint)pid)) continue;
@@ -103,7 +127,11 @@ internal sealed partial class DockWindow
     private PixelRect? PendingMinimizeTarget(TaskWindow task)
     {
         if (Settings.Exclusions.Matches(task)) return null;
-        var prospective = ReadDockWindows().Where(w => w.Handle != task.Handle).Append(task with { Minimized = true }).ToArray();
+        var prospective = windows.ToList();
+        int position = prospective.FindIndex(w => w.Handle == task.Handle);
+        var minimized = task with { Minimized = true };
+        if (position >= 0) prospective[position] = minimized;
+        else prospective.Add(minimized);
         var entries = DownloadPinLayout.OrderEntries(
             TaskReconciler.Reconcile(Settings.Items, prospective, Settings.GroupWindows, Settings.CombinePinnedIconsWithRunningApplications, MinimizedOnly),
             Settings.AutomaticItemOrder);

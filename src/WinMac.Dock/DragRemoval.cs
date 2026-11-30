@@ -150,7 +150,20 @@ internal sealed partial class DockWindow
             await bitmap.RenderAsync(snapshot, pixelWidth, pixelHeight);
             var pixels = (await bitmap.GetPixelsAsync()).ToArray();
             if (closing || generation != dragPreviewGeneration || internalDragId == null) return;
-            dragPreview = new LayeredDragIcon(pixels, bitmap.PixelWidth, bitmap.PixelHeight);
+            int renderedWidth = bitmap.PixelWidth, renderedHeight = bitmap.PixelHeight;
+            if (renderedWidth <= 0 || renderedHeight <= 0 || pixels.LongLength != (long)renderedWidth * renderedHeight * 4)
+            {
+                var fallback = await IconService.Load(IconResources.PathFor(BundledIcons.Application),
+                    imageFile: true, requestedPixels: IconPixels);
+                if (fallback == null) return;
+                await IconService.PrepareDragPixels(fallback, pixelWidth, pixelHeight);
+                if (closing || generation != dragPreviewGeneration || internalDragId == null) return;
+                if (IconService.DragPixels(fallback, pixelWidth, pixelHeight) is not { } fallbackPixels) return;
+                pixels = fallbackPixels;
+                renderedWidth = pixelWidth;
+                renderedHeight = pixelHeight;
+            }
+            dragPreview = new LayeredDragIcon(pixels, renderedWidth, renderedHeight);
             UpdateOutsideItemDrag();
         }
         catch (Exception ex) { Log.Write(ex); }

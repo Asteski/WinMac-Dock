@@ -28,7 +28,7 @@ internal sealed partial class DockWindow
         var windows = ReadDockWindows().Where(window => ShellService.IsMicrosoftEdge(new DockItem { ExecutablePath = window.ExecutablePath, AppUserModelId = window.AppUserModelId }));
         var target = tracker.MostRecentlyUsed(windows).FirstOrDefault();
         if (target == null) return;
-        ShellService.Activate(target, false);
+        ActivateWithGenie(target, false);
         ShellService.LaunchWithoutElevation(ShellService.EdgeTabLaunchItem(item, target.ExecutablePath));
     });
 }

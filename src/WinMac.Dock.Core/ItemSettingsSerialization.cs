@@ -16,10 +16,11 @@ internal static class ItemSettingsSerialization
         bool relevant = property switch
         {
             nameof(DockItem.EdgeFavoritesCommands) or nameof(DockItem.EdgeWorkspacesCommands) or nameof(DockItem.EdgeProfilesCommands) => edge,
-            nameof(DockItem.ExplorerRecentCommands) or nameof(DockItem.ExplorerPinnedCommands) or nameof(DockItem.PinUsbDrives) => explorer,
+            nameof(DockItem.RecentFileLimit) or nameof(DockItem.RecentFolderLimit) or nameof(DockItem.ShowRecentFiles) or nameof(DockItem.ShowRecentFolders) or nameof(DockItem.ExplorerRecentCommands) or nameof(DockItem.ExplorerPinnedCommands) or nameof(DockItem.PinUsbDrives) => explorer,
             nameof(DockItem.XboxGamesCommands) => application && (Prefix(item.AppUserModelId, "Microsoft.GamingApp_")
                 || Prefix(item.Target, @"shell:AppsFolder\Microsoft.GamingApp_") || Executable(item, "XboxPcApp.exe") || Executable(item, "XboxPcAppFT.exe")),
             nameof(DockItem.AdditionalCommands) => application && HasAdditionalCommands(item),
+            nameof(DockItem.ExpandSpacer) => item.Kind == ItemKind.Spacer && item.ExpandSpacer,
             nameof(DockItem.Folder) => folder,
             nameof(DockItem.ShowThumbnail) => file || folder,
             nameof(DockItem.RecycleEmptyIcon) or nameof(DockItem.RecycleFullIcon)

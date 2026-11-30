@@ -29,10 +29,13 @@ internal sealed partial class SettingsWindow
     private static IEnumerable<(FrameworkElement Row, Expander? Group)> SearchGroupRows(UIElement element, Expander? group = null) =>
         element switch
         {
+            Grid { Tag: null } tiles => tiles.Children.SelectMany(child => SearchGroupRows(child, group)),
+            Grid { Tag: string } row => new[] { ((FrameworkElement)row, group) },
             Border card => SearchCardRows(card, group),
             StackPanel { Tag: FrameworkElement heading } section =>
-                new[] { (heading, group) }.Concat(section.Children.OfType<Border>().SelectMany(card => SearchCardRows(card, group))),
-            Expander { Content: StackPanel cards } expander => cards.Children.SelectMany(child => SearchGroupRows(child, expander)),
+                new[] { (heading, group) }.Concat(section.Children.OfType<Border>().SelectMany(card => SearchCardRows(card, group)))
+                    .Concat(section.Children.OfType<Expander>().SelectMany(e => ((StackPanel)e.Content).Children.OfType<FrameworkElement>().Select(row => (row, (Expander?)e)))),
+            Expander { Content: Panel cards } expander => cards.Children.SelectMany(child => SearchGroupRows(child, expander)),
             _ => []
         };
 
@@ -55,7 +58,7 @@ internal sealed partial class SettingsWindow
     {
         var search = settingsSearch = new AutoSuggestBox
         {
-            PlaceholderText = "Search for settings",
+            PlaceholderText = "Find a setting",
             QueryIcon = new SymbolIcon(Symbol.Find),
             Width = 340,
             Margin = new Thickness(132, 0, 0, 0),
@@ -69,8 +72,7 @@ internal sealed partial class SettingsWindow
             search.ItemsSource = query.Length == 0 ? null : categories
                 .Where(category => !ItemSettingsPages.Contains(category.Key))
                 .SelectMany(category => SearchRows(category.Key, category.Value))
-                .Concat(ItemSettingsPages.SelectMany(page => ItemSettingsSearchLabels(page)
-                    .Select(label => new SearchResult(page, label))))
+                .Concat(ItemSettingsPages.SelectMany(ItemSearchRows))
                 .Where(result => result.Label.Contains(query, StringComparison.OrdinalIgnoreCase))
                 .DistinctBy(result => (result.Category, result.Label)).Take(10).ToArray();
         };
@@ -89,6 +91,9 @@ internal sealed partial class SettingsWindow
                 result = SearchRows(result.Category, categories[result.Category]).FirstOrDefault(row => row.Label == result.Label);
             }
             if (result?.Target is not { } target) return;
+            if (categories[result.Category].Children.FirstOrDefault() is TextBox filter) filter.Text = "";
+            if (ItemSettingsPages.Contains(result.Category)) ShowCategory(result.Category);
+            OpenDetailFor(result.Group ?? target);
             if (result.Group != null) result.Group.IsExpanded = true;
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -142,6 +147,7 @@ internal sealed partial class SettingsWindow
     {
         public override string ToString() => Kind switch
         {
+            AutomaticItemKind.RecycleBin => "Recycle Bin",
             AutomaticItemKind.ExternalDisks => "External Drives",
             AutomaticItemKind.Recordings => "Screen Recordings",
             _ => Kind.ToString()
@@ -176,6 +182,7 @@ internal sealed partial class SettingsWindow
         var list = new AutomaticOrderList
         {
             ItemsSource = order,
+            Padding = new Thickness(0),
             CanReorderItems = true,
             CanDragItems = true,
             AllowDrop = true,
@@ -228,14 +235,14 @@ internal sealed partial class SettingsWindow
             <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="4"/>
+                    BorderThickness="1" CornerRadius="8" Padding="4,14"/>
             """);
         frame.Child = list;
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (label, step) in new[] { ("Move left", -1), ("Move right", 1) })
         {
-            var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var button = new Button { Content = label, MinWidth = 88 };
             button.Click += (_, _) =>
             {
                 int index = list.SelectedIndex;
@@ -248,7 +255,7 @@ internal sealed partial class SettingsWindow
             };
             actions.Children.Add(button);
         }
-        var reset = new Button { Content = "Reset", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var reset = new Button { Content = "Reset", MinWidth = 88 };
         reset.Click += (_, _) =>
         {
             var defaults = DownloadPinLayout.NormalizeOrder(null);
@@ -257,7 +264,7 @@ internal sealed partial class SettingsWindow
             dock.Settings.AutomaticItemOrder = defaults;
             PreviewSettings();
         };
-        actions.Children.Add(reset);
+        actions.Children.Insert(0, reset);
         var layout = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 8) };
         layout.Children.Add(frame);
         layout.Children.Add(actions);

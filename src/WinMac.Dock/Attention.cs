@@ -12,8 +12,8 @@ internal sealed partial class DockWindow
 
     private void AttentionRequested(nint window)
     {
-        if (window == 0 || !Native.IsWindow(window)) return;
-        attentionWindows.Add(window);
+        if (window == 0 || !Native.IsWindow(window) || window == IndicatorForeground()) return;
+        if (attentionWindows.Add(window)) QueueAttentionRefresh();
         if (fullscreenIdleActive) return;
         if (Settings.PreventAttentionBlinking) StopAttentionAnimation(window);
         else StartAttentionAnimation(window);
@@ -25,6 +25,7 @@ internal sealed partial class DockWindow
         foreach (var window in attentionWindows.Where(w => !Native.IsWindow(w) || w == foreground).ToArray())
         {
             attentionWindows.Remove(window);
+            QueueAttentionRefresh();
             StopAttentionAnimation(window);
         }
         foreach (var id in attentionBounces.Keys.ToArray())
@@ -41,17 +42,20 @@ internal sealed partial class DockWindow
             if (hoverWave == null) PrepareHoverSurface();
             StartHoverRendering();
         }
+        if (!fullscreenIdleActive) RefreshAttentionHighlights();
         return Settings.ShowDockForAttention && (attentionWindows.Count > 0 || attentionBounceEnds.Count > 0);
     }
 
     private void StartAttentionAnimation(nint window)
     {
         if (fullscreenIdleActive) return;
-        if (!Motion || Settings.PreventAttentionBlinking) return;
+        if (Settings.PreventAttentionBlinking) return;
         var entry = buttons.FirstOrDefault(x => x.Entry.Windows.Any(w => w.Handle == window));
         if (entry.Button == null) return;
         if (Settings.AttentionAnimation == AttentionAnimation.HighBounce)
         {
+            UpdateAttentionHighlight(entry.Button, entry.Entry);
+            if (!Motion) return;
             attentionBounceEnds.Remove(entry.Entry.Item.Id);
             if (!attentionBounces.TryAdd(entry.Entry.Item.Id, System.Diagnostics.Stopwatch.GetTimestamp())) return;
             var opacity = ElementCompositionPreview.GetElementVisual(entry.Icon);
@@ -64,12 +68,7 @@ internal sealed partial class DockWindow
             return;
         }
         attentionBounces.Remove(entry.Entry.Item.Id); attentionBounceEnds.Remove(entry.Entry.Item.Id);
-        var visual = ElementCompositionPreview.GetElementVisual(entry.Icon);
-        visual.StopAnimation("Opacity");
-        var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
-        animation.InsertKeyFrame(0, 1); animation.InsertKeyFrame(.5f, .25f); animation.InsertKeyFrame(1, 1);
-        animation.Duration = TimeSpan.FromMilliseconds(800); animation.IterationCount = 3;
-        visual.StartAnimation("Opacity", animation);
+        UpdateAttentionHighlight(entry.Button, entry.Entry);
     }
 
     private void StopAttentionAnimation(nint window)
@@ -78,14 +77,14 @@ internal sealed partial class DockWindow
         {
             if (!Settings.PreventAttentionBlinking && entry.Entry.Windows.Any(w => w.Handle != window && attentionWindows.Contains(w.Handle))) continue;
             FinishAttentionBounce(entry.Entry.Item.Id);
-            var visual = ElementCompositionPreview.GetElementVisual(entry.Icon);
-            visual.StopAnimation("Opacity"); visual.Opacity = 1;
+            UpdateAttentionHighlight(entry.Button, entry.Entry);
         }
     }
 
     private void RefreshAttentionAnimations()
     {
         attentionBounces.Clear(); attentionBounceEnds.Clear();
+        RefreshAttentionHighlights(restart: true);
         foreach (var window in attentionWindows)
             if (Settings.PreventAttentionBlinking) StopAttentionAnimation(window); else StartAttentionAnimation(window);
     }
@@ -100,6 +99,12 @@ internal sealed partial class DockWindow
     private void ClearClickedAttention(DockEntry entry)
     {
         foreach (var window in entry.Windows.Select(w => w.Handle).Where(attentionWindows.Contains).ToArray())
-        { attentionWindows.Remove(window); StopAttentionAnimation(window); }
+        { attentionWindows.Remove(window); StopAttentionAnimation(window); QueueAttentionRefresh(); }
+    }
+
+    private void QueueAttentionRefresh()
+    {
+        lastStyledForeground = 0;
+        if (!fullscreenIdleActive && !closing && !reconcileTimer.IsEnabled) reconcileTimer.Start();
     }
 }

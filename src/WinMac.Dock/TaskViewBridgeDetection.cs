@@ -3,7 +3,7 @@ using Microsoft.Win32;
 namespace WinMac.Dock;
 internal sealed partial class DockWindow
 {
-    internal (string Text, string? ColorResource) TaskViewBridgeStatus()
+    private static (bool windhawk, bool installed, bool enabled) WindhawkModState(string id)
     {
         bool windhawk = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windhawk", "windhawk.exe"));
         bool installed = false, enabled = false;
@@ -18,7 +18,7 @@ internal sealed partial class DockWindow
                 windhawk = true;
                 using var mods = engine.OpenSubKey("Mods");
                 if (mods == null) continue;
-                foreach (var name in mods.GetSubKeyNames().Where(name => name.Equals("winmac-dock-task-view", StringComparison.OrdinalIgnoreCase) || name.EndsWith("@winmac-dock-task-view", StringComparison.OrdinalIgnoreCase)))
+                foreach (var name in mods.GetSubKeyNames().Where(name => name.Equals(id, StringComparison.OrdinalIgnoreCase) || name.EndsWith("@" + id, StringComparison.OrdinalIgnoreCase)))
                 {
                     installed = true;
                     using var mod = mods.OpenSubKey(name);
@@ -27,6 +27,22 @@ internal sealed partial class DockWindow
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
         }
+        return (windhawk, installed, enabled);
+    }
+
+    internal (string Text, string? ColorResource) GenieStatus()
+    {
+        var state = WindhawkModState("macos-minimize-animation");
+        if (state.installed && !state.enabled) return ("Animation mod is installed but disabled. Enable it in Windhawk to use this option.", "SystemFillColorCautionBrush");
+        if (GenieEventExists(@"Local\WinMac.Dock.GenieSelector.v1")) return ("Animation mod detected and active.", null);
+        if (GenieEventExists(@"Local\WinMac.Dock.GenieProtocol.v3")) return ("Animation mod is active. Update it to the bundled version to use this option.", "SystemFillColorCautionBrush");
+        if (!state.installed) return (state.windhawk ? "Windhawk was detected, but the animation mod was not. Install and enable the mod to use this option." : "Windhawk was not detected. Install Windhawk and enable the animation mod to use this option.", "SystemFillColorCriticalBrush");
+        return ("Animation mod is installed and enabled, but a compatible version has not been detected running. Check that Windhawk is running with the bundled mod enabled.", "SystemFillColorCautionBrush");
+    }
+
+    internal (string Text, string? ColorResource) TaskViewBridgeStatus()
+    {
+        var (windhawk, installed, enabled) = WindhawkModState("winmac-dock-task-view");
         // Explorer leaves the version property on the dock after unloading the
         // bridge. Always read current configuration first and require a live broker.
         if (installed && !enabled) return ("Bridge mod is installed but disabled. Enable it in Windhawk to use this option.", "SystemFillColorCautionBrush");
