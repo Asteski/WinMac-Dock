@@ -249,6 +249,7 @@ internal sealed class FolderPane : UserControl, IDisposable
         double size = Math.Min(iconSize, pitch - 2);
         double bend = pitch * .014 * Math.Pow(rows.Length - 1, 2);
         double labelWidth = Math.Min(250, owner.AvailablePopupWidth - bend - size - 24);
+        var fanTemplate = HighlightTemplate(typeof(Button), "Center");
         FanAnchorX = labelWidth + 8 + size / 2;
         Width = labelWidth + 16 + size + bend;
         Height = rows.Length * pitch + 48;
@@ -283,12 +284,13 @@ internal sealed class FolderPane : UserControl, IDisposable
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(caption);
             line.Children.Add(art);
-            var button = new Button { Content = line, Padding = new Thickness(8, 0, 8, 0), BorderThickness = new Thickness(0),
+            var button = new Button { Template = fanTemplate, Content = line, Padding = new Thickness(8, 0, 8, 0), BorderThickness = new Thickness(0),
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinHeight = 0, MinWidth = 0, ContextFlyout = ReferenceEquals(row, openDownloads) ? null : MakeMenu(row),
                 RenderTransformOrigin = new Windows.Foundation.Point(1, .5),
                 RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = (belowDock ? -1 : 1) * distance * 1.05 } };
             var slot = new Grid { Width = labelWidth + 16 + size };
             button.HorizontalAlignment = HorizontalAlignment.Right;
+            ConfigureHighlight(button);
             slot.Children.Add(button);
             Canvas.SetLeft(slot, pitch * .014 * distance * distance);
             Canvas.SetTop(slot, (belowDock ? 0 : 48) + i * pitch);
@@ -348,17 +350,7 @@ internal sealed class FolderPane : UserControl, IDisposable
             cellStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         }
         var alignment = grid ? "Center" : "Stretch";
-        cellStyle.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)XamlReader.Load($$"""
-            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="{{cellType.Name}}">
-                <Grid Background="Transparent">
-                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
-                    <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                        Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{{alignment}}" VerticalContentAlignment="Center"/>
-                    <Border IsHitTestVisible="False" BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"/>
-                </Grid>
-            </ControlTemplate>
-            """)));
+        cellStyle.Setters.Add(new Setter(Control.TemplateProperty, HighlightTemplate(cellType, alignment)));
         list.ItemContainerStyle = cellStyle;
         list.Width = compactGrid ? gridWidth : Width - 32;
         ScrollViewer.SetHorizontalScrollMode(list, ScrollMode.Disabled);
@@ -480,7 +472,20 @@ internal sealed class FolderPane : UserControl, IDisposable
         bodySurface.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(bodyAlpha, bodyShade, bodyShade, bodyShade));
     }
     private void AddPage() { if (list == null) return; foreach (var row in entries.Skip(loaded).Take(100)) list.Items.Add(row); loaded = Math.Min(entries.Count, loaded + 100); }
-    private void ConfigureHighlight(SelectorItem cell)
+    private static ControlTemplate HighlightTemplate(Type targetType, string alignment) =>
+        (ControlTemplate)XamlReader.Load($$"""
+            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="{{targetType.Name}}">
+                <Grid Background="Transparent">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                    <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                        Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{{alignment}}" VerticalContentAlignment="Center"/>
+                    <Border IsHitTestVisible="False" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"/>
+                </Grid>
+            </ControlTemplate>
+            """);
+
+    private void ConfigureHighlight(Control cell)
     {
         bool hovered = false, pressed = false;
         void Update() => ItemHighlight.Apply(cell, owner.Settings, ActualTheme, hovered || pressed || cell.FocusState == FocusState.Keyboard, pressed, alwaysEnabled: true);

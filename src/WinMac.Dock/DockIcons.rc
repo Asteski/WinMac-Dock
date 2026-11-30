@@ -21,7 +21,7 @@ BEGIN
    VALUE "LegalCopyright", "Copyright (c) Asteski\0"
    VALUE "FileVersion", "1.1.0.0\0"
    VALUE "ProductName", "WinMac Dock\0"
-   VALUE "ProductVersion", "1.1.0 Dev\0"
+   VALUE "ProductVersion", "1.1.0\0"
    VALUE "OriginalFilename", "WinMac.Dock.exe\0"
    VALUE "InternalName", "WinMac.Dock\0"
   END
