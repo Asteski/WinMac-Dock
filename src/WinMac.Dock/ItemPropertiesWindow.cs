@@ -251,7 +251,7 @@ internal sealed class ItemPropertiesWindow : Window
         }
         if (downloads)
         {
-            downloadsView = new ComboBox { Header = "Show content as", ItemsSource = DockWindow.IsDownloads(item) ? Enum.GetValues<FolderView>() : new[] { FolderView.Grid, FolderView.List, FolderView.Menu }, SelectedItem = item.Folder.View, MinWidth = 180 };
+            downloadsView = new ComboBox { Header = "Show content as", ItemsSource = DockWindow.FolderViewChoices(item), SelectedItem = item.Folder.View, MinWidth = 180 };
             downloadsSort = new ComboBox { Header = "Sort by", ItemsSource = new[] { "Name", "Size", "Date modified", "Date created", "Type" }, SelectedIndex = (int)item.Folder.Sort, MinWidth = 180 };
             downloadsDisplay = new ComboBox { Header = "Display as", ItemsSource = new[] { "Folder", "Stack" }, SelectedIndex = item.ShowThumbnail || item.Folder.StackIcon ? 1 : 0, MinWidth = 180 };
             var downloadsOptions = new Grid { ColumnSpacing = 12 };

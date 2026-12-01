@@ -331,8 +331,16 @@ internal sealed partial class SettingsWindow
     private IEnumerable<SearchResult> ItemSearchRows(string page)
     {
         EnsureItemSettingsPage(page);
-        return SearchRows(page, categories[page]).Concat(itemDetails.Where(pair => pair.Value.Page == page && ReferenceEquals(pair.Value.Category, categories[page]))
-            .SelectMany(pair => SearchRows(page, pair.Key)));
+        if (page != "Modules")
+            foreach (var result in SearchRows(page, categories[page])) yield return result;
+        foreach (var (detail, owner) in itemDetails)
+        {
+            if (owner.Page != page || !ReferenceEquals(owner.Category, categories[page])) continue;
+            if (page == "Modules")
+                yield return new SearchResult(page, owner.Title, detail) { OpenDetail = owner.Open };
+            foreach (var result in SearchRows(page, detail))
+                yield return result with { OpenDetail = owner.Open, DetailTitle = owner.Title };
+        }
     }
 
     private static IEnumerable<(string Label, AdditionalCommandsVisibility Value, Action<AdditionalCommandsVisibility> Set)> CommandSettings(DockItem item, string? key)
@@ -448,7 +456,7 @@ internal sealed partial class SettingsWindow
         : item.Kind == ItemKind.RecycleBin ? "recyclebin" : DockWindow.IsFileExplorer(item) ? "fileexplorer"
         : ShellService.IsSnippingTool(item) ? "snippingtool" : null;
 
-    private readonly Dictionary<StackPanel, (string Page, StackPanel Category, Action Open)> itemDetails = new();
+    private readonly Dictionary<StackPanel, (string Page, StackPanel Category, Action Open, string Title)> itemDetails = new();
 
     private void OpenDetailFor(FrameworkElement element)
     {
@@ -625,7 +633,7 @@ internal sealed partial class SettingsWindow
         void BackToItems() { ShowCategory(page); categoryScroll.UpdateLayout(); categoryScroll.ChangeView(null, offset, null, true); }
         back.Click += (_, _) => BackToItems();
         if (page == "Modules" && key != null) moduleDetails[key] = OpenDetail;
-        itemDetails[detail] = (page, categories[page], OpenDetail);
+        itemDetails[detail] = (page, categories[page], OpenDetail, title);
         row.Children.Remove(properties);
         row.Children.Remove(caption);
         var chevron = DockWindow.Glyph("\uE76C");
@@ -895,7 +903,7 @@ internal sealed partial class SettingsWindow
                 choice.SelectionChanged += (_, _) => { if (choice.SelectedIndex >= 0) { set(choice.SelectedIndex); Changed(); } };
                 AddCardRow(label, choice);
             }
-            var views = Enum.GetValues<FolderView>();
+            var views = DockWindow.FolderViewChoices(item);
             Choice("Show content as", views.Select(v => v.ToString()).ToArray(), Array.IndexOf(views, item.Folder.View), i => item.Folder.View = views[i]);
             Choice("Sort by", ["Name", "Size", "Date modified", "Date created", "Type"], (int)item.Folder.Sort, i => item.Folder.Sort = (FolderSort)i);
             Choice("Display as", ["Folder", "Stack"], item.ShowThumbnail || item.Folder.StackIcon ? 1 : 0, i => { item.ShowThumbnail = i == 1; item.Folder.StackIcon = false; });

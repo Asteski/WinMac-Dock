@@ -245,13 +245,19 @@ internal sealed class FolderPane : UserControl, IDisposable
             Content = new TextBlock { Text = listingError ?? "This folder is empty." };
             return;
         }
-        double pitch = Math.Min(iconSize + 12, (owner.AvailableFolderPopupHeight - 48) / rows.Length);
-        double size = Math.Min(iconSize, pitch - 2);
+        // Mirror the List row: four DIPs around its content, plus the
+        // ListViewItem's horizontal padding with the icon on the right.
+        const double verticalInset = 4;
+        const double leftInset = 12 + verticalInset, rightInset = 16 + verticalInset;
+        const double iconGap = 12;
+        double pitch = Math.Min(Math.Max(40, iconSize + 2 * verticalInset) + 4, (owner.AvailableFolderPopupHeight - 48) / rows.Length);
+        double size = Math.Max(1, Math.Min(iconSize, pitch - 2 * verticalInset - 4));
         double bend = pitch * .014 * Math.Pow(rows.Length - 1, 2);
-        double labelWidth = Math.Min(250, owner.AvailablePopupWidth - bend - size - 24);
+        double labelWidth = Math.Max(1, Math.Min(234, owner.AvailablePopupWidth - bend - size - iconGap - leftInset - rightInset));
+        double rowWidth = leftInset + labelWidth + iconGap + size + rightInset;
         var fanTemplate = HighlightTemplate(typeof(Button), "Center");
-        FanAnchorX = labelWidth + 8 + size / 2;
-        Width = labelWidth + 16 + size + bend;
+        FanAnchorX = rowWidth - rightInset - size / 2;
+        Width = rowWidth + bend;
         Height = rows.Length * pitch + 48;
         MaxHeight = owner.AvailableFolderPopupHeight;
         var canvas = new Canvas();
@@ -262,7 +268,7 @@ internal sealed class FolderPane : UserControl, IDisposable
             int distance = belowDock ? i : rows.Length - 1 - i;
             var art = new Image { Width = size, Height = size };
             var label = new TextBlock { Text = row.DisplayName(owner.Settings.ShowFileExtensionsInTooltips),
-                MaxWidth = labelWidth - 16, TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = labelWidth, TextTrimming = TextTrimming.CharacterEllipsis,
                 Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White) };
             var caption = new Grid { VerticalAlignment = VerticalAlignment.Center };
             var shadowHost = new Grid { IsHitTestVisible = false };
@@ -281,14 +287,14 @@ internal sealed class FolderPane : UserControl, IDisposable
                 visual.Shadow = shadow;
                 Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(shadowHost, visual);
             };
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = iconGap };
             line.Children.Add(caption);
             line.Children.Add(art);
-            var button = new Button { Template = fanTemplate, Content = line, Padding = new Thickness(8, 0, 8, 0), BorderThickness = new Thickness(0),
+            var button = new Button { Template = fanTemplate, Content = line, Height = Math.Min(pitch, Math.Max(40, size + 2 * verticalInset)), Padding = new Thickness(leftInset, verticalInset, rightInset, verticalInset), BorderThickness = new Thickness(0),
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinHeight = 0, MinWidth = 0, ContextFlyout = ReferenceEquals(row, openDownloads) ? null : MakeMenu(row),
                 RenderTransformOrigin = new Windows.Foundation.Point(1, .5),
                 RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = (belowDock ? -1 : 1) * distance * 1.05 } };
-            var slot = new Grid { Width = labelWidth + 16 + size };
+            var slot = new Grid { Width = rowWidth };
             button.HorizontalAlignment = HorizontalAlignment.Right;
             ConfigureHighlight(button);
             slot.Children.Add(button);

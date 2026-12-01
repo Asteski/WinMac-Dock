@@ -8,6 +8,10 @@ internal sealed partial class SettingsWindow
 {
     private sealed record SearchResult(string Category, string Label, FrameworkElement? Target = null, Expander? Group = null)
     {
+        public Action? OpenDetail { get; init; }
+        public string? DetailTitle { get; init; }
+        public Visibility DetailVisibility => DetailTitle == null ? Visibility.Collapsed : Visibility.Visible;
+        public double CategoryWidth { get; set; }
         public override string ToString() => Label;
     }
 
@@ -46,11 +50,11 @@ internal sealed partial class SettingsWindow
             .Where(entry => entry.Row.Visibility == Visibility.Visible)
             .Select(entry => new SearchResult(category, entry.Row switch
             {
-                TextBlock { Tag: string title } => title,
+                TextBlock { Tag: string title } heading when heading.Text == title => title,
                 TextBlock => "",
                 Button { Content: string label } => label,
                 StackPanel { Tag: "Installed version" } => "Check for updates",
-                _ when settingSearchLabels.TryGetValue(entry.Row, out var caption) => caption.Text,
+                _ when Microsoft.UI.Xaml.Automation.AutomationProperties.GetLabeledBy(entry.Row) is TextBlock caption => caption.Text,
                 _ => entry.Row.Tag as string ?? ""
             }, entry.Row, entry.Group));
 
@@ -59,6 +63,24 @@ internal sealed partial class SettingsWindow
         var search = settingsSearch = new AutoSuggestBox
         {
             PlaceholderText = "Find a setting",
+            ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Width="{Binding CategoryWidth}" Text="{Binding Category}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <FontIcon Visibility="{Binding DetailVisibility}" Margin="6,0" Width="8" Glyph="&#xE76C;" FontSize="8" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Text="{Binding DetailTitle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                        <FontIcon Grid.Column="1" Width="8" Glyph="&#xE76C;" FontSize="8" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </DataTemplate>
+                """),
             QueryIcon = new SymbolIcon(Symbol.Find),
             Width = 340,
             Margin = new Thickness(132, 0, 0, 0),
@@ -69,12 +91,25 @@ internal sealed partial class SettingsWindow
         {
             if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
             string query = search.Text.Trim();
-            search.ItemsSource = query.Length == 0 ? null : categories
+            var results = query.Length == 0 ? null : categories
                 .Where(category => !ItemSettingsPages.Contains(category.Key))
                 .SelectMany(category => SearchRows(category.Key, category.Value))
                 .Concat(ItemSettingsPages.SelectMany(ItemSearchRows))
                 .Where(result => result.Label.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .DistinctBy(result => (result.Category, result.Label)).Take(10).ToArray();
+                .OrderBy(result => result.Target is TextBlock).DistinctBy(result => (result.Category, result.DetailTitle, result.Label)).Take(10).ToArray();
+            if (results is { Length: > 0 })
+            {
+                var measure = new TextBlock { FontSize = search.FontSize, FontFamily = search.FontFamily };
+                double TextWidth(string text)
+                {
+                    measure.Text = text;
+                    measure.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                    return Math.Ceiling(measure.DesiredSize.Width);
+                }
+                double width = results.Max(result => TextWidth(result.Category));
+                foreach (var result in results) result.CategoryWidth = width;
+            }
+            search.ItemsSource = results;
         };
         search.QuerySubmitted += (_, args) =>
         {
@@ -93,10 +128,13 @@ internal sealed partial class SettingsWindow
             if (result?.Target is not { } target) return;
             if (categories[result.Category].Children.FirstOrDefault() is TextBox filter) filter.Text = "";
             if (ItemSettingsPages.Contains(result.Category)) ShowCategory(result.Category);
-            OpenDetailFor(result.Group ?? target);
-            if (result.Group != null) result.Group.IsExpanded = true;
+
+
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (result.OpenDetail != null) result.OpenDetail();
+                else OpenDetailFor(result.Group ?? target);
+                if (result.Group != null) result.Group.IsExpanded = true;
                 categoryScroll.UpdateLayout();
                 if (target.XamlRoot == null) return;
                 target.StartBringIntoView(new BringIntoViewOptions

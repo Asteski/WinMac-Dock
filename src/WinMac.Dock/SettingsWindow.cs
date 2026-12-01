@@ -278,7 +278,6 @@ internal sealed partial class SettingsWindow : Window
             if (!closingWithResult) RestoreAppliedSettings();
             categoryScroll.Content = null;
             categories.Clear();
-            settingSearchLabels.Clear();
             if (settingsSearch != null) settingsSearch.ItemsSource = null;
             chrome.ReleaseBody();
         };
@@ -1041,7 +1040,7 @@ internal sealed partial class SettingsWindow : Window
         var text = new TextBlock { Text = caption, FontSize = 14, TextWrapping = TextWrapping.Wrap };
         var labels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(text);
-        settingSearchLabels.Add(row, text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(row, text);
         control.HorizontalAlignment = HorizontalAlignment.Right;
         control.VerticalAlignment = VerticalAlignment.Center;
         if (control is ToggleSwitch toggle)
@@ -1172,7 +1171,6 @@ internal sealed partial class SettingsWindow : Window
         edit.Click += async (_, _) => await EditShortcutAsync(edit);
         var row = SettingRow("Dock activation shortcut", edit);
         edit.ClearValue(FrameworkElement.WidthProperty);
-        row.Tag = "shortcut";
         AddSettingDescription(row, new TextBlock { Text = "Customize the shortcut to show or hide the dock." });
         panel.Children.Add(row);
     }

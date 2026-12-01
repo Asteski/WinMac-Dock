@@ -2915,6 +2915,10 @@ internal sealed partial class DockWindow : Window
         else while (menu.Items.LastOrDefault() is MenuFlyoutSeparator) menu.Items.RemoveAt(menu.Items.Count - 1);
         return menu;
     }
+    internal static FolderView[] FolderViewChoices(DockItem item) => IsDownloads(item)
+        ? [FolderView.Fan, FolderView.Grid, FolderView.List, FolderView.Menu]
+        : [FolderView.Grid, FolderView.List, FolderView.Menu];
+
     internal static FontIcon Glyph(string glyph, double fontSize = 16) => new() { Glyph = glyph, FontSize = fontSize };
     internal void AddFileActions(MenuFlyout menu, string path)
     {
@@ -3003,20 +3007,11 @@ internal sealed partial class DockWindow : Window
         }
         options.Items.Add(new MenuFlyoutSeparator());
         options.Items.Add(new MenuFlyoutItem { Text = "Show content as", IsEnabled = false });
-        var grid = new ToggleMenuFlyoutItem { Text = "Grid", IsChecked = item.Folder.View == FolderView.Grid };
-        grid.Click += (_, _) => { item.Folder.View = FolderView.Grid; Save(); PulseItem(item); };
-        options.Items.Add(grid);
-        var list = new ToggleMenuFlyoutItem { Text = "List", IsChecked = item.Folder.View == FolderView.List };
-        list.Click += (_, _) => { item.Folder.View = FolderView.List; Save(); PulseItem(item); };
-        options.Items.Add(list);
-        var nativeMenu = new ToggleMenuFlyoutItem { Text = "Menu", IsChecked = item.Folder.View == FolderView.Menu };
-        nativeMenu.Click += (_, _) => { item.Folder.View = FolderView.Menu; Save(); PulseItem(item); };
-        options.Items.Add(nativeMenu);
-        if (IsDownloads(item))
+        foreach (var view in FolderViewChoices(item))
         {
-            var fan = new ToggleMenuFlyoutItem { Text = "Fan", IsChecked = item.Folder.View == FolderView.Fan };
-            fan.Click += (_, _) => { item.Folder.View = FolderView.Fan; Save(); PulseItem(item); };
-            options.Items.Add(fan);
+            var choice = new ToggleMenuFlyoutItem { Text = view.ToString(), IsChecked = item.Folder.View == view };
+            choice.Click += (_, _) => { item.Folder.View = view; Save(); PulseItem(item); };
+            options.Items.Add(choice);
         }
         if (!item.IsAutoUsbPin)
         {

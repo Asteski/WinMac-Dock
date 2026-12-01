@@ -179,7 +179,7 @@ public sealed record DockSettings
     public int IconSize { get; set; } = 32;
     public List<AutomaticItemKind> AutomaticItemOrder { get; set; } = DownloadPinLayout.NormalizeOrder(null);
     public bool CustomFolderFlyoutIconSize { get; set; }
-    public int FolderFlyoutIconSize { get; set; } = 40;
+    public int FolderFlyoutIconSize { get; set; } = 56;
     public int MagnifiedSize { get; set; } = 48;
     // 0 keeps icons at their normal size; 100 uses the largest enlargement
     // that fits inside the dock without moving its layout.
