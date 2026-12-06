@@ -23,8 +23,8 @@
 ---
 
 <p align="center">
-  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.1.0/WinMac-Dock-1.0.0-x64-Setup.exe"><img alt="Download x64" src="https://img.shields.io/badge/Download-x64-0078D6?style=for-the-badge"></a>
-  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.1.0/WinMac-Dock-1.0.0-arm64-Setup.exe"><img alt="Download ARM64" src="https://img.shields.io/badge/Download-ARM64-00A86B?style=for-the-badge"></a>
+  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.1.0/WinMac-Dock-1.1.0-x64-Setup.exe"><img alt="Download x64" src="https://img.shields.io/badge/Download-x64-0078D6?style=for-the-badge"></a>
+  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.1.0/WinMac-Dock-1.1.0-arm64-Setup.exe"><img alt="Download ARM64" src="https://img.shields.io/badge/Download-ARM64-00A86B?style=for-the-badge"></a>
 </p>
 <p align="center">
   <img alt="Latest Release" src="https://img.shields.io/github/v/release/Asteski/WinMac-Dock">
@@ -101,7 +101,7 @@ Running the executable again opens Settings or activates the existing Settings w
 
 Starting with 1.1.0, installed NSIS and MSIX copies support **Download and install updates automatically** under **General → Version & updates**. This option is off by default; enable it and select **Apply** or **OK**. The Dock periodically checks for updates matching the installed architecture and package type, verifies the download, and restarts to install it after Settings and item editors are closed. All-users installations may require administrator permission.
 
-Portable copies remain check-only: download the newer ZIP and replace the published files while the Dock is closed. Version 1.0.0 does not install updates automatically, so install 1.1.0 manually to enable this feature.
+Portable copies remain check-only: download the newer ZIP and replace the published files while the Dock is closed. Version 1.1.0 does not install updates automatically, so install 1.1.0 manually to enable this feature.
 
 ### Installer commands
 
