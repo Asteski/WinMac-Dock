@@ -12,21 +12,21 @@ internal sealed partial class DockWindow
     {
         if (shortcutWindow != null) { shortcutWindow.Activate(); return; }
         int insertion = backgroundMenuInsertionSlot ?? PinInsertionIndex();
-        var window = new Window { Title = "Add new shortcut", SystemBackdrop = new MicaBackdrop() };
+        var window = new Window { Title = L.Text("Add new shortcut"), SystemBackdrop = new MicaBackdrop() };
         shortcutWindow = window;
         window.Closed += (_, _) => shortcutWindow = null;
         IconResources.SetWindowIcon(window);
         double dpi = monitor.Scale;
         var panel = new StackPanel { Padding = new Thickness(16, 8, 16, 12), Spacing = 8 };
-        var command = new TextBox { Header = "Command or location", PlaceholderText = "notepad.exe, ms-settings:, a URL, or a quoted path with arguments" };
-        var name = new TextBox { Header = "Name (optional)", PlaceholderText = "Shortcut name" };
-        var keepShellOpen = new CheckBox { Content = "Keep shell open" };
-        ToolTipService.SetToolTip(keepShellOpen, "Keep PowerShell or Command Prompt open after the command finishes, including when launched through Windows Terminal.");
+        var command = new TextBox { Header = L.Text("Command or location"), PlaceholderText = L.Text("notepad.exe, ms-settings:, a URL, or a quoted path with arguments") };
+        var name = new TextBox { Header = L.Text("Name (optional)"), PlaceholderText = L.Text("Shortcut name") };
+        var keepShellOpen = new CheckBox { Content = L.Text("Keep shell open") };
+        ToolTipService.SetToolTip(keepShellOpen, L.Text("Keep PowerShell or Command Prompt open after the command finishes, including when launched through Windows Terminal."));
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Microsoft.UI.Colors.OrangeRed), Visibility = Visibility.Collapsed };
         panel.Children.Add(command); panel.Children.Add(keepShellOpen); panel.Children.Add(name); panel.Children.Add(error);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         string? chosenIcon = null;
-        var assignIcon = new Button { Content = "Assign icon" };
+        var assignIcon = new Button { Content = L.Text("Assign icon") };
         var iconPreview = new Image { Width = 16, Height = 16, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
         var iconFilename = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
         var iconDetails = new Grid { ColumnSpacing = 8, Margin = new Thickness(8, 0, 8, 0), Visibility = Visibility.Collapsed };
@@ -66,8 +66,8 @@ internal sealed partial class DockWindow
             }
             catch (Exception ex) { Log.Write(ex); if (shortcutWindow == window) { error.Text = ex.Message; error.Visibility = Visibility.Visible; } }
         };
-        var cancel = new Button { Content = "Cancel" };
-        var add = new Button { Content = "OK", IsEnabled = false };
+        var cancel = new Button { Content = L.Text("Cancel") };
+        var add = new Button { Content = L.Text("OK"), IsEnabled = false };
         int previewRevision = 0;
         command.TextChanged += async (_, _) =>
         {

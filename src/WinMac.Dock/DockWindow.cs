@@ -170,10 +170,17 @@ internal sealed partial class DockWindow : Window
     internal bool DisplayMagnificationEnabled { get => Settings.LayoutForDisplay(DisplayIdentity).MagnificationEnabled ?? Settings.MagnificationEnabled; set => Settings.LayoutForDisplay(DisplayIdentity).MagnificationEnabled = value; }
     public DockWindow(DockSettings? sharedSettings = null, string? monitorOverride = null)
     {
-        Title = "WinMac Dock";
+        Title = L.Text("WinMac Dock");
         MonitorOverride = monitorOverride;
         try { Settings = sharedSettings ?? LoadStartupSettings(); }
         catch (Exception ex) { Log.Write(ex); Settings = Defaults(); if (File.Exists(store.Path)) File.Copy(store.Path, store.Path + ".invalid-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); }
+        if (sharedSettings == null)
+        {
+            L.Initialize(Settings.Language);
+            // This app is unpackaged: ApplicationLanguages.PrimaryLanguageOverride
+            // throws APPMODEL_ERROR_NO_PACKAGE. UI culture and element.Language
+            // provide our localization without requiring package identity.
+        }
         // Also cover shared settings and the fallback after a load error.
         // Persist before creating controls or allowing settings edits.
         if (!File.Exists(store.Path))
@@ -258,7 +265,7 @@ internal sealed partial class DockWindow : Window
         var borderColor = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE: no DWM outline.
         Native.DwmSetWindowAttribute(Handle, 34, ref borderColor, 4);
         Native.SetWindowPos(Handle, 0, 0, 0, 0, 0, 0x20 | 0x1 | 0x2 | 0x4 | 0x10);
-        tray = new System.Windows.Forms.NotifyIcon { Text = "WinMac Dock", Icon = IconResources.Load(BundledIcons.Tray), Visible = false };
+        tray = new System.Windows.Forms.NotifyIcon { Text = L.Text("WinMac Dock"), Icon = IconResources.Load(BundledIcons.Tray), Visible = false };
         var trayClickTimer = DispatcherQueue.CreateTimer();
         trayClickTimer.Interval = TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime);
         trayClickTimer.IsRepeating = false;
@@ -288,7 +295,9 @@ internal sealed partial class DockWindow : Window
         });
         Closed += (_, _) => trayClickTimer.Stop();
         tracker.WindowMinimizing += handle => DispatcherQueue.TryEnqueue(() => { if (!closing && Native.IsWindow(handle)) RecordWindowMinimize(handle); });
+#if WINMAC_EXPERIMENTAL_MINIMIZE_ANIMATION
         RecoverGenieTransitions();
+#endif
         tracker.DesktopSwitchChanged += EvaluateVisibility;
         tracker.Changed += () => { if (!fullscreenIdleActive) DispatcherQueue.TryEnqueue(() => { if (!fullscreenIdleActive && !reconcileTimer.IsEnabled) reconcileTimer.Start(); }); };
         tracker.ForegroundChanged += () => DispatcherQueue.TryEnqueue(() => { UpdateFullscreenLayering(foregroundChanged: true); DismissFlyoutsOnExternalFocus(); EvaluateVisibility(); UpdateFullscreenIdle(); CheckForegroundThumbnail(); });
@@ -367,27 +376,27 @@ internal sealed partial class DockWindow : Window
     private MenuFlyout CreateTrayMenu()
     {
         var menu = BackgroundMenu(fromTray: true);
-        int position = menu.Items.ToList().FindIndex(i => i is MenuFlyoutSubItem { Text: "Dock position" });
+        int position = menu.Items.ToList().FindIndex(i => i is MenuFlyoutSubItem positionItem && positionItem.Text == L.Text("Dock position"));
         int insert = position + 1;
         if (menu.Items[insert] is not MenuFlyoutSeparator) menu.Items.Insert(insert, new MenuFlyoutSeparator());
         insert++;
-        var elevate = new MenuFlyoutItem { Text = IsElevated ? "Elevated" : "Elevate", IsEnabled = !IsElevated }; elevate.Click += (_, _) => RestartDock(true);
-        var reload = new MenuFlyoutItem { Text = "Reload" }; reload.Click += (_, _) => RestartDock(false);
+        var elevate = new MenuFlyoutItem { Text = IsElevated ? L.Text("Elevated") : L.Text("Elevate"), IsEnabled = !IsElevated }; elevate.Click += (_, _) => RestartDock(true);
+        var reload = new MenuFlyoutItem { Text = L.Text("Reload") }; reload.Click += (_, _) => RestartDock(false);
         menu.Items.Insert(insert++, elevate); menu.Items.Insert(insert++, reload);
-        var about = new MenuFlyoutItem { Text = "About", Icon = Glyph(AboutGlyph) };
+        var about = new MenuFlyoutItem { Text = L.Text("About"), Icon = Glyph(AboutGlyph) };
         about.Click += (_, _) =>
         {
             menu.Hide();
             DispatcherQueue.TryEnqueue(() => ShowAbout());
         };
-        var hideTray = new MenuFlyoutItem { Text = "Hide tray icon" };
+        var hideTray = new MenuFlyoutItem { Text = L.Text("Hide tray icon") };
         hideTray.Click += (_, _) => { menu.Hide(); Settings.ShowTrayIcon = false; ApplySettings(); };
         menu.Items.Insert(insert++, hideTray);
         menu.Items.Insert(insert, new MenuFlyoutSeparator());
-        int closeIndex = menu.Items.ToList().FindIndex(item => item is MenuFlyoutItem { Text: "Exit" });
+        int closeIndex = menu.Items.ToList().FindIndex(item => item is MenuFlyoutItem exitItem && exitItem.Text == L.Text("Exit"));
         menu.Items.Insert(closeIndex, new MenuFlyoutSeparator());
         menu.Items.Insert(closeIndex + 1, about);
-        var updates = new MenuFlyoutItem { Text = "Check for updates", Icon = Glyph("\uE895") };
+        var updates = new MenuFlyoutItem { Text = L.Text("Check for updates"), Icon = Glyph("\uE895") };
         updates.Click += (_, _) =>
         {
             menu.Hide();
@@ -397,7 +406,7 @@ internal sealed partial class DockWindow : Window
                 (App.Dock ?? this).settingsWindow?.CheckForUpdates();
             });
         };
-        int settingsIndex = menu.Items.ToList().FindIndex(item => item is MenuFlyoutItem { Text: "Dock settings" });
+        int settingsIndex = menu.Items.ToList().FindIndex(item => item is MenuFlyoutItem settingsItem && settingsItem.Text == L.Text("Dock settings"));
         if (settingsIndex >= 0)
         {
             if (settingsIndex + 1 < menu.Items.Count && menu.Items[settingsIndex + 1] is MenuFlyoutSeparator)
@@ -648,6 +657,8 @@ internal sealed partial class DockWindow : Window
     }
     public void AddItem(DockItem item, int? at = null, bool useNewIcon = false)
     {
+        // Every new file pin starts with a thumbnail.
+        if (item.Kind == ItemKind.File) item.ShowThumbnail = true;
         string? special = SpecialItemKey(item);
         if (ItemPreferences.Restore(Settings, item, special) is { } remembered)
         {
@@ -687,6 +698,7 @@ internal sealed partial class DockWindow : Window
     internal void PinFromFolder(DockItem item)
     {
         if (popupCount == 0) { AddItem(item); return; }
+        if (item.Kind == ItemKind.File) item.ShowThumbnail = true;
         item = ItemPreferences.Restore(Settings, item, SpecialItemKey(item)) ?? item;
         var before = Motion && Settings.AnimationMs > 0 && !dockOverflow ? CaptureRowScene() : null;
         // Keep existing buttons attached: the Downloads button anchors the
@@ -813,7 +825,7 @@ internal sealed partial class DockWindow : Window
                     var thumbnail = ThumbnailWindowFor(entry);
                     return $"{thumbnail.Handle}:{thumbnail.Minimized}";
                 }));
-            bool entriesChanged = signature != lastSignature;
+            bool entriesChanged = signature != lastSignature || (entries.Count > 0 && strip.Children.Count == 0);
             if (!entriesChanged)
                 foreach (var existing in buttons.Where(b => !b.Entry.IsPinned))
                     if (entries.FirstOrDefault(e => e.Item.Id == existing.Entry.Item.Id) is { } current)
@@ -840,7 +852,7 @@ internal sealed partial class DockWindow : Window
                 RestoreGenieHighlights();
                 ClearAttentionHighlights();
                 foreach (var id in launchBounces.Keys.Where(id => !entries.Any(e => e.Item.Id == id)).ToArray()) launchBounces.Remove(id);
-                lastSignature = signature; strip.Children.Clear(); buttons.Clear(); hoverTargets.Clear(); runningIndicators.Clear(); downloadIndicators.Clear(); groupIndicators.Clear(); taskbarHighlights.Clear(); hoveredButtons.Clear(); pressedButtons.Clear(); dragVisuals.Clear();
+                lastSignature = ""; strip.Children.Clear(); buttons.Clear(); hoverTargets.Clear(); runningIndicators.Clear(); downloadIndicators.Clear(); groupIndicators.Clear(); taskbarHighlights.Clear(); hoveredButtons.Clear(); pressedButtons.Clear(); dragVisuals.Clear();
                 // Saved separators were static. The task boundary is dynamic: pins stay
                 // together, then one divider appears only when live, unpinned tasks exist.
 
@@ -856,6 +868,7 @@ internal sealed partial class DockWindow : Window
                 }
                 if (NeedsEmptySlot(entries))
                     AddButton(new DockEntry(new DockItem { Kind = ItemKind.Spacer, Name = "Empty dock" }, null, false), placeholder: true);
+                lastSignature = signature;
                 Reposition(fitChanged);
                 if (resumeHover)
                 {
@@ -875,7 +888,9 @@ internal sealed partial class DockWindow : Window
                 if (hoverWave == null && rowBefore == null) { visibleBounds = resting; SetHoverClip(); PaintMaterialSurface(0); }
                 if (rowBefore == null && !resumeHover && CanResumeHoverHere()) UpdateMagnification(0);
             }
+#if WINMAC_EXPERIMENTAL_MINIMIZE_ANIMATION
             TrackGenieWindows();
+#endif
             EvaluateVisibility();
             if (startupShellReady) TrackStartupLoad(RefreshExplorerFolderIcons());
             var active = IndicatorForeground();
@@ -904,7 +919,15 @@ internal sealed partial class DockWindow : Window
                 }
             }
         }
-        finally { FinishShellIconReconcile(); rowStaging = false; reconciling = false; if (rowBefore != null) BeginRowTransition(rowBefore); QueueHoverGeometryCheck(); }
+        catch (System.Runtime.InteropServices.COMException ex) when (hoverRebuilding)
+        {
+            // A transient XAML failure can leave a partly populated strip.
+            // Let the normal reconciliation timer rebuild it from scratch.
+            lastSignature = "";
+            rowBefore = null;
+            Log.Write(ex);
+        }
+        finally { hoverRebuilding = false; FinishShellIconReconcile(); rowStaging = false; reconciling = false; if (rowBefore != null) BeginRowTransition(rowBefore); QueueHoverGeometryCheck(); }
     }
     private bool MissingTargetForRow(DockEntry entry)
     {
@@ -1892,6 +1915,7 @@ internal sealed partial class DockWindow : Window
     private void UpdateFanStack(DockItem item, bool lift = false, bool returning = false)
     {
         if (!(item.Folder.StackIcon || item.ShowThumbnail)) return;
+        if (!Settings.AnimateFolderStacks) lift = false;
         foreach (var entry in buttons.Where(b => b.Entry.Item.Id == item.Id))
         {
             if (entry.Icon is not Grid host) continue;
@@ -2088,7 +2112,7 @@ internal sealed partial class DockWindow : Window
         if (changed) IconService.Invalidate("shell:RecycleBinFolder");
         foreach (var (button, icon, entry) in buttons.Where(x => x.Entry.Item.Kind == ItemKind.RecycleBin))
         {
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, count == 0 ? "Recycle Bin (empty)" : $"Recycle Bin ({count} {(count == 1 ? "item" : "items")})");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, count == 0 ? L.Text("Recycle Bin (empty)") : L.Format($"Recycle Bin ({count} {(count == 1 ? "item" : "items")})"));
             button.Opacity = 1;
             if (changed && icon is Grid grid && grid.Children.OfType<Microsoft.UI.Xaml.Controls.Image>().FirstOrDefault() is { } image)
                 TrackStartupLoad(RefreshRecycleImage(image, entry.Item));
@@ -2440,8 +2464,10 @@ internal sealed partial class DockWindow : Window
     private struct DockWindowPosition { public nint Window, InsertAfter; public int X, Y, Width, Height; public uint Flags; }
     private nint WindowMessage(nint hwnd, uint msg, nuint wp, nint lp, nuint id, nuint data)
     {
+#if WINMAC_EXPERIMENTAL_MINIMIZE_ANIMATION
         if (genieLookupMessage != 0 && msg == genieLookupMessage)
             return unchecked((nint)genieTargets.GetValueOrDefault((uint)wp));
+#endif
         if (msg == genieRevealMessage && genieRevealMessage != 0)
         {
             if (initialized && !closing && wp is > 0 and <= 5000)
@@ -2579,7 +2605,7 @@ internal sealed partial class DockWindow : Window
     private MenuFlyout BackgroundMenu(bool fromTray = false, Windows.Foundation.Point? pointerPosition = null)
     {
         var menu = new MenuFlyout(); TrackFlyout(menu);
-        var addNewItem = new MenuFlyoutSubItem { Text = "Add new item", Icon = Glyph("\uE710") };
+        var addNewItem = new MenuFlyoutSubItem { Text = L.Text("Add new item"), Icon = Glyph("\uE710") };
         SubMenu(addNewItem, "File", () => PickItem(false));
         SubMenu(addNewItem, "Folder", () => PickItem(true));
         SubMenu(addNewItem, "Shortcut", ShowNewShortcut);
@@ -2588,40 +2614,40 @@ internal sealed partial class DockWindow : Window
             : Settings.Items.Count - 1;
         var separator = new MenuFlyoutItem
         {
-            Text = "Separator",
+            Text = L.Text("Separator"),
             IsEnabled = DockOrdering.SeparatorInsertionSlot(Settings.Items, requestedSeparatorSlot).HasValue
         };
         separator.Click += (_, _) => AddItem(new() { Kind = ItemKind.Separator, Name = "Separator" }, requestedSeparatorSlot);
         addNewItem.Items.Add(separator);
         SubMenu(addNewItem, "Spacer", () => AddItem(new() { Kind = ItemKind.Spacer, Name = "Spacer" }, backgroundMenuInsertionSlot ?? PinInsertionIndex()));
         addNewItem.Items.Add(new MenuFlyoutSeparator());
-        var modules = new MenuFlyoutSubItem { Text = "Modules", Icon = Glyph("\uE950") };
+        var modules = new MenuFlyoutSubItem { Text = L.Text("Modules"), Icon = Glyph("\uE950") };
         var hasRecycleBin = Settings.Items.Any(item => item.Kind == ItemKind.RecycleBin);
         var hasDownloads = Settings.Items.Any(IsDownloads);
         var hasStartMenu = Settings.Items.Any(item => item.Kind == ItemKind.StartMenu);
-        var downloads = new MenuFlyoutItem { Text = "Downloads", IsEnabled = !hasDownloads, Icon = Glyph("\uE896") };
+        var downloads = new MenuFlyoutItem { Text = L.Text("Downloads"), IsEnabled = !hasDownloads, Icon = Glyph("\uE896") };
         downloads.Click += (_, _) => AddItem(new() { Kind = ItemKind.Folder, Name = "Downloads", Target = Native.Downloads(), Folder = new() { Sort = FolderSort.Modified, Descending = true } });
         modules.Items.Add(downloads);
-        var recycleBin = new MenuFlyoutItem { Text = "Recycle Bin", IsEnabled = !hasRecycleBin, Icon = Glyph("\uE74D") };
+        var recycleBin = new MenuFlyoutItem { Text = L.Text("Recycle Bin"), IsEnabled = !hasRecycleBin, Icon = Glyph("\uE74D") };
         recycleBin.Click += (_, _) => AddItem(new() { Kind = ItemKind.RecycleBin, Name = "Recycle Bin" });
         modules.Items.Add(recycleBin);
-        var startMenu = new MenuFlyoutItem { Text = "Start Menu", IsEnabled = !hasStartMenu, Icon = Glyph("\uE8FC") };
+        var startMenu = new MenuFlyoutItem { Text = L.Text("Start Menu"), IsEnabled = !hasStartMenu, Icon = Glyph("\uE8FC") };
         startMenu.Click += (_, _) => AddItem(new() { Kind = ItemKind.StartMenu, Name = "Start Menu", CustomIcon = BundledIcons.Start });
         modules.Items.Add(startMenu);
         foreach (var module in new[] { (ItemKind.TaskView, "Task View", "\uE7C4"), (ItemKind.Search, "Search", "\uE721") })
         {
-            var command = new MenuFlyoutItem { Text = module.Item2, Icon = Glyph(module.Item3), IsEnabled = !Settings.Items.Any(i => i.Kind == module.Item1) };
+            var command = new MenuFlyoutItem { Text = L.Text(module.Item2), Icon = Glyph(module.Item3), IsEnabled = !Settings.Items.Any(i => i.Kind == module.Item1) };
             command.Click += (_, _) => AddItem(new() { Kind = module.Item1, Name = module.Item2 });
             modules.Items.Add(command);
         }
         addNewItem.Items.Add(modules);
         menu.Items.Add(addNewItem);
-        var position = new MenuFlyoutSubItem { Text = "Dock position" };
+        var position = new MenuFlyoutSubItem { Text = L.Text("Dock position") };
         var choices = new List<(DockEdge Edge, ToggleMenuFlyoutItem Item)>();
         var alignChoices = new List<(DockAlignment Alignment, ToggleMenuFlyoutItem Item)>();
         DockEdge? pendingPosition = null;
         DockAlignment? pendingAlignment = null;
-        var align = new MenuFlyoutSubItem { Text = "Align to" };
+        var align = new MenuFlyoutSubItem { Text = L.Text("Align to") };
         foreach (var edge in PositionChoices)
         {
             var item = new ToggleMenuFlyoutItem { Text = edge.ToString(), IsChecked = PositionEdge == edge };
@@ -2643,8 +2669,8 @@ internal sealed partial class DockWindow : Window
             foreach (var choice in alignChoices)
             {
                 choice.Item.Text = edge is DockEdge.Bottom or DockEdge.Top
-                    ? choice.Alignment switch { DockAlignment.Start => "Left", DockAlignment.Center => "Center", _ => "Right" }
-                    : choice.Alignment switch { DockAlignment.Start => "Top", DockAlignment.Center => "Center", _ => "Bottom" };
+                    ? choice.Alignment switch { DockAlignment.Start => L.Text("Left"),DockAlignment.Center => L.Text("Center"),_ => L.Text("Right") }
+                    : choice.Alignment switch { DockAlignment.Start => L.Text("Top"),DockAlignment.Center => L.Text("Center"),_ => L.Text("Bottom") };
                 choice.Item.IsChecked = choice.Alignment == (pendingAlignment ?? PositionAlignment);
             }
         }
@@ -2734,7 +2760,9 @@ internal sealed partial class DockWindow : Window
         if (entry.Item.IsDownloadedPin)
         {
             Menu(menu, "Open", () => LaunchMenuItem(entry.Item), entry.Item.CapturePin switch { CapturePinKind.Recording => "\uE8B2", CapturePinKind.Screenshot => "\uE91B", _ => "\uE737" });
-            AddFileActions(menu, entry.Item.Target);
+            AddFileActions(menu, entry.Item.Target, copyContents: entry.Item.CapturePin == CapturePinKind.Screenshot);
+            if (entry.Item.CapturePin == CapturePinKind.None && FileClipboardContent.Target(entry.Item) != null)
+                AddPinnedItemOptions(menu, entry.Item);
             var folderLabel = entry.Item.CapturePin switch { CapturePinKind.Recording => "Open Screen recordings folder", CapturePinKind.Screenshot => "Open Screenshots folder", _ => "Open Downloads" };
             Menu(menu, folderLabel, () => TryAction(() => ShellService.Open(entry.Item.CapturePin == CapturePinKind.None ? Native.Downloads() : Path.GetDirectoryName(entry.Item.Target)!)), "\uE838");
             Menu(menu, "Unpin from dock", () => { UnpinItem(entry.Item); }, "\uE77A");
@@ -2847,7 +2875,7 @@ internal sealed partial class DockWindow : Window
         }
         if (entry.Item.Kind == ItemKind.RecycleBin)
         {
-            var empty = new MenuFlyoutItem { Text = "Empty Recycle Bin", Icon = Glyph("\uE74D"), IsEnabled = !ShellService.IsEmptyingRecycleBin && ShellService.RecycleCount() > 0 };
+            var empty = new MenuFlyoutItem { Text = L.Text("Empty Recycle Bin"), Icon = Glyph("\uE74D"), IsEnabled = !ShellService.IsEmptyingRecycleBin && ShellService.RecycleCount() > 0 };
             empty.Click += async (_, _) =>
             {
                 try
@@ -2883,7 +2911,7 @@ internal sealed partial class DockWindow : Window
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
             if (entry.Item.Kind == ItemKind.File)
-                Menu(menu, entry.Item.ShowThumbnail || entry.Item.Folder.StackIcon ? "Show as icon" : "Show as thumbnail", () => { entry.Item.ShowThumbnail = !(entry.Item.ShowThumbnail || entry.Item.Folder.StackIcon); entry.Item.Folder.StackIcon = false; ApplySettings(); }, "\uE91B");
+                Menu(menu, entry.Item.ShowThumbnail || entry.Item.Folder.StackIcon ? "Show as icon" : "Show as thumbnail", () => { entry.Item.ShowThumbnail = !(entry.Item.ShowThumbnail || entry.Item.Folder.StackIcon); entry.Item.Folder.StackIcon = false; ApplySettings(); }, entry.Item.ShowThumbnail || entry.Item.Folder.StackIcon ? "\uE7C3" : "\uE91B");
             if (!hasRunningWindow)
             {
                 Menu(menu, "Unpin from dock", () => { UnpinItem(entry.Item); }, "\uE77A");
@@ -2915,16 +2943,18 @@ internal sealed partial class DockWindow : Window
         else while (menu.Items.LastOrDefault() is MenuFlyoutSeparator) menu.Items.RemoveAt(menu.Items.Count - 1);
         return menu;
     }
-    internal static FolderView[] FolderViewChoices(DockItem item) => IsDownloads(item)
+    internal static FolderView[] FolderViewChoices(DockItem item) => item.Kind == ItemKind.Folder && !item.IsAutoUsbPin
         ? [FolderView.Fan, FolderView.Grid, FolderView.List, FolderView.Menu]
         : [FolderView.Grid, FolderView.List, FolderView.Menu];
 
     internal static FontIcon Glyph(string glyph, double fontSize = 16) => new() { Glyph = glyph, FontSize = fontSize };
-    internal void AddFileActions(MenuFlyout menu, string path)
+    internal void AddFileActions(MenuFlyout menu, string path, bool copyContents = false)
     {
         menu.Items.Add(new MenuFlyoutSeparator());
         Menu(menu, "Cut", () => TryAction(() => ShellService.CopyToClipboard(path, move: true)), "\uE8C6");
         Menu(menu, "Copy", () => TryAction(() => ShellService.CopyToClipboard(path, move: false)), "\uE8C8");
+        if (copyContents && FileClipboardContent.Kind(path) != FileClipboardKind.None)
+            menu.Items.Add(CopyFileContentCommand(path, screenshot: true));
         Menu(menu, "Delete", () => TryAction(() =>
         {
             ShellService.Recycle(Handle, new[] { path }, Settings.ConfirmContextMenuDelete);
@@ -2936,14 +2966,16 @@ internal sealed partial class DockWindow : Window
     {
         var icon = glyph == null ? null : Glyph(glyph, glyphSize);
         if (icon != null && font != null) icon.FontFamily = font;
-        var item = new MenuFlyoutItem { Text = text, Icon = icon };
+        var item = new MenuFlyoutItem { Text = L.Text(text), Icon = icon };
         item.Click += (_, _) => action();
         flyout.Items.Add(item);
     }
-    private static void SubMenu(MenuFlyoutSubItem flyout, string text, Action action, string? glyph = null) { var item = new MenuFlyoutItem { Text = text, Icon = glyph == null ? null : Glyph(glyph) }; item.Click += (_, _) => action(); flyout.Items.Add(item); }
+    private static void SubMenu(MenuFlyoutSubItem flyout, string text, Action action, string? glyph = null) { var item = new MenuFlyoutItem { Text = L.Text(text), Icon = glyph == null ? null : Glyph(glyph) }; item.Click += (_, _) => action(); flyout.Items.Add(item); }
     private void AddWindowOptions(MenuFlyout menu, DockEntry entry)
     {
-        var options = new MenuFlyoutSubItem { Text = "Options" };
+        var options = new MenuFlyoutSubItem { Text = L.Text("Options") };
+        if (entry.IsPinned && FileClipboardContent.Target(entry.Item) is { } contentPath)
+            options.Items.Add(CopyFileContentCommand(contentPath));
         var windows = entry.Windows.Where(w => Native.IsWindow(w.Handle)).ToArray();
         if (ShellService.IsXbox(entry.Item) && windows.Length == 0) return;
         bool separateRunningItem = !entry.IsPinned && Settings.GroupWindows && !Settings.CombinePinnedIconsWithRunningApplications;
@@ -2962,7 +2994,7 @@ internal sealed partial class DockWindow : Window
         bool IsTopmost(TaskWindow window) => (Native.GetWindowLongPtrW(window.Handle, -20).ToInt64() & 8) != 0;
         var alwaysOnTop = new ToggleMenuFlyoutItem
         {
-            Text = "Always on top",
+            Text = L.Text("Always on top"),
             IsEnabled = windows.Length > 0,
             IsChecked = windows.Length > 0 && windows.All(IsTopmost)
         };
@@ -2981,15 +3013,17 @@ internal sealed partial class DockWindow : Window
             SubMenu(options, "Open file location", () => ShellService.ShowInExplorer(entry.Window!));
         menu.Items.Add(options);
     }
-    private static void AddPinnedItemOptions(MenuFlyout menu, DockItem item)
+    private void AddPinnedItemOptions(MenuFlyout menu, DockItem item)
     {
-        var options = new MenuFlyoutSubItem { Text = "Options" };
+        var options = new MenuFlyoutSubItem { Text = L.Text("Options") };
         SubMenu(options, "Open file location", () => ShellService.ShowInExplorer(item));
+        if (FileClipboardContent.Target(item) is { } path)
+            options.Items.Add(CopyFileContentCommand(path));
         menu.Items.Add(options);
     }
     private void AddDownloadsOptions(MenuFlyout menu, DockItem item)
     {
-        var options = new MenuFlyoutSubItem { Text = "Options" };
+        var options = new MenuFlyoutSubItem { Text = L.Text("Options") };
         if (IsDownloads(item) && Settings.Items.Any(i => i.IsDownloadedPin && i.CapturePin == CapturePinKind.None))
             Menu(menu, "Unpin downloaded files", () =>
             {
@@ -2997,29 +3031,29 @@ internal sealed partial class DockWindow : Window
                 Save(); Reconcile();
             }, "\uE77A");
         bool stack = item.ShowThumbnail || item.Folder.StackIcon;
-        options.Items.Add(new MenuFlyoutItem { Text = "Sort by", IsEnabled = false });
+        options.Items.Add(new MenuFlyoutItem { Text = L.Text("Sort by"), IsEnabled = false });
         foreach (var sort in new[] { FolderSort.Name, FolderSort.Size, FolderSort.Modified, FolderSort.Created, FolderSort.Type })
         {
             string label = sort switch { FolderSort.Modified => "Date modified", FolderSort.Created => "Date created", _ => sort.ToString() };
-            var choice = new ToggleMenuFlyoutItem { Text = label, IsChecked = item.Folder.Sort == sort };
+            var choice = new ToggleMenuFlyoutItem { Text = L.Text(label), IsChecked = item.Folder.Sort == sort };
             choice.Click += (_, _) => { item.Folder.Sort = sort; Save(); };
             options.Items.Add(choice);
         }
         options.Items.Add(new MenuFlyoutSeparator());
-        options.Items.Add(new MenuFlyoutItem { Text = "Show content as", IsEnabled = false });
+        options.Items.Add(new MenuFlyoutItem { Text = L.Text("Show content as"), IsEnabled = false });
         foreach (var view in FolderViewChoices(item))
         {
-            var choice = new ToggleMenuFlyoutItem { Text = view.ToString(), IsChecked = item.Folder.View == view };
+            var choice = new ToggleMenuFlyoutItem { Text = L.Text(view.ToString()), IsChecked = item.Folder.View == view };
             choice.Click += (_, _) => { item.Folder.View = view; Save(); PulseItem(item); };
             options.Items.Add(choice);
         }
         if (!item.IsAutoUsbPin)
         {
             options.Items.Add(new MenuFlyoutSeparator());
-            options.Items.Add(new MenuFlyoutItem { Text = "Display as", IsEnabled = false });
-            var displayFolder = new ToggleMenuFlyoutItem { Text = "Folder", IsChecked = !stack };
+            options.Items.Add(new MenuFlyoutItem { Text = L.Text("Display as"), IsEnabled = false });
+            var displayFolder = new ToggleMenuFlyoutItem { Text = L.Text("Folder"), IsChecked = !stack };
             displayFolder.Click += (_, _) => { item.ShowThumbnail = false; item.Folder.StackIcon = false; _ = ApplyDownloadsDisplayAfterDismissal(item); };
-            var displayStack = new ToggleMenuFlyoutItem { Text = "Stack", IsChecked = stack };
+            var displayStack = new ToggleMenuFlyoutItem { Text = L.Text("Stack"), IsChecked = stack };
             displayStack.Click += (_, _) => { item.ShowThumbnail = true; item.Folder.StackIcon = false; _ = ApplyDownloadsDisplayAfterDismissal(item); };
             options.Items.Add(displayFolder); options.Items.Add(displayStack);
         }
@@ -3280,8 +3314,14 @@ internal sealed partial class DockWindow : Window
             flyout.FlyoutPresenterStyle = presenter;
             flyout.AreOpenCloseAnimationsEnabled = false;
             flyout.Content = pane;
-            flyout.Opened += (_, _) => { if (Motion && Settings.AnimateFolderFlyoutOpening) pane.AnimateFan(anchor); };
             bool exiting = false, allowClose = false;
+            pane.IsHitTestVisible = false;
+            flyout.Opened += async (_, _) =>
+            {
+                if (Motion && Settings.AnimateFolderFlyoutOpening)
+                    await Task.Delay(pane.AnimateFan(anchor));
+                if (!exiting && flyout.IsOpen) pane.IsHitTestVisible = true;
+            };
             flyout.Closing += async (_, args) =>
             {
                 if (allowClose || closing || !Motion || !Settings.AnimateFolderFlyoutClosing || !anchor.IsLoaded || !pane.IsLoaded) return;
@@ -3325,11 +3365,14 @@ internal sealed partial class DockWindow : Window
     internal MenuFlyout CreateFolderMenu(DockItem item)
     {
         var menu = new MenuFlyout(); TrackFlyout(menu);
-        var command = FolderOpenCommand(item);
-        var openFolder = new MenuFlyoutItem { Text = command.Label, Icon = Glyph(command.Glyph) };
-        openFolder.Click += (_, _) => TryAction(() => ShellService.Open(item.Target));
-        menu.Items.Add(openFolder);
-        menu.Items.Add(new MenuFlyoutSeparator());
+        if (item.Folder.HideFolderNameInGrid != true)
+        {
+            var command = FolderOpenCommand(item);
+            var openFolder = new MenuFlyoutItem { Text = command.Label, Icon = Glyph(command.Glyph) };
+            openFolder.Click += (_, _) => TryAction(() => ShellService.Open(item.Target));
+            menu.Items.Add(openFolder);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         try
         {
             var files = Directory.EnumerateFileSystemEntries(item.Target).Select(p => new FileInfo(p));
@@ -3368,6 +3411,7 @@ internal sealed partial class DockWindow : Window
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write(ex); }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuFlyoutItem { Text = L.Text("No items to show"), IsEnabled = false });
         if (IsDownloads(item) && !item.Folder.Descending && menu.Items.LastOrDefault() is MenuFlyoutItem last)
             menu.Opened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
@@ -3416,13 +3460,24 @@ internal sealed partial class DockWindow : Window
     private void DockDragOver(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        dragging = true; ResetMagnification();
-        bool internalItem = e.DataView.Properties.ContainsKey("WinMacItemId");
-        bool recycle = sender is FrameworkElement { Tag: DockEntry entry } && entry.Item.Kind == ItemKind.RecycleBin;
-        e.AcceptedOperation = internalItem ? (!CanMoveIcons ? DataPackageOperation.None : DataPackageOperation.Move)
-            : e.DataView.Contains(StandardDataFormats.StorageItems) && (!Settings.LockIconPositions || recycle) ? DataPackageOperation.Copy : DataPackageOperation.None;
-        if (e.AcceptedOperation != DataPackageOperation.None && (internalItem || !recycle)) { insertionMarker.Visibility = Visibility.Collapsed; InsertionSlot(Along(e.GetPosition(strip)), false); }
-        else insertionMarker.Visibility = Visibility.Collapsed;
+        try
+        {
+            var data = DragDataAccess.Read(e);
+            dragging = true; ResetMagnification();
+            bool internalItem = data.Properties.ContainsKey("WinMacItemId");
+            bool recycle = sender is FrameworkElement { Tag: DockEntry entry } && entry.Item.Kind == ItemKind.RecycleBin;
+            e.AcceptedOperation = internalItem ? (!CanMoveIcons ? DataPackageOperation.None : DataPackageOperation.Move)
+                : data.Contains(StandardDataFormats.StorageItems) && (!Settings.LockIconPositions || recycle) ? DataPackageOperation.Copy : DataPackageOperation.None;
+            if (e.AcceptedOperation != DataPackageOperation.None && (internalItem || !recycle)) { insertionMarker.Visibility = Visibility.Collapsed; InsertionSlot(Along(e.GetPosition(strip)), false); }
+            else insertionMarker.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            insertionMarker.Visibility = Visibility.Collapsed;
+            if (internalDragId == null) dragging = false;
+            DragDataAccess.LogFailure(ex);
+        }
     }
     private async void DockDrop(object sender, DragEventArgs e) { e.Handled = true; await DropOn(null, e); }
     private async Task DropOn(DockItem? target, DragEventArgs e)
@@ -3430,15 +3485,16 @@ internal sealed partial class DockWindow : Window
         var deferral = e.GetDeferral();
         try
         {
-            if (e.DataView.Properties.TryGetValue("WinMacItemId", out var raw))
+            var data = DragDataAccess.Read(e);
+            if (data.Properties.TryGetValue("WinMacItemId", out var raw))
             {
                 if (DockOrdering.Move(Settings, raw?.ToString() ?? "", InsertionSlot(Along(e.GetPosition(strip)), false), Native.GetAsyncKeyState(0x12) < 0)) Save();
             }
-            else if (e.DataView.Contains(StandardDataFormats.StorageItems))
+            else if (data.Contains(StandardDataFormats.StorageItems))
             {
                 if (Settings.LockIconPositions && target?.Kind != ItemKind.RecycleBin) return;
                 var at = InsertionSlot(Along(e.GetPosition(strip)), false);
-                var rows = await e.DataView.GetStorageItemsAsync();
+                var rows = await data.GetStorageItemsAsync();
                 if (target?.Kind == ItemKind.RecycleBin)
                 {
                     bool recycled = rows.Count > 0 && ShellService.Recycle(Handle, rows.Select(x => x.Path));
@@ -3509,11 +3565,11 @@ internal sealed partial class DockWindow : Window
     {
         try
         {
-            var window = new Window { Title = title, SystemBackdrop = new MicaBackdrop() };
+            var window = new Window { Title = L.Text(title), SystemBackdrop = new MicaBackdrop() };
             IconResources.SetWindowIcon(window);
             var panel = new StackPanel { Padding = new Thickness(24, 24, 24, 16), Spacing = 20 };
-            panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
-            var close = new Button { Content = "OK", HorizontalAlignment = HorizontalAlignment.Right };
+            panel.Children.Add(new TextBlock { Text = L.Text(text), TextWrapping = TextWrapping.Wrap });
+            var close = new Button { Content = L.Text("OK"), HorizontalAlignment = HorizontalAlignment.Right };
             close.Click += (_, _) => window.Close();
             panel.Children.Add(close);
             var chrome = new WindowChrome(window, panel, root.ActualTheme);
@@ -3567,6 +3623,8 @@ internal sealed partial class DockWindow : Window
         StopVisibilityAnimation(); foreach (var watcher in stackWatchers.Values) watcher.Dispose(); Native.UnregisterHotKey(Handle, 1); Native.DeregisterShellHookWindow(Handle); appbar.Dispose(); tracker.Dispose(); materialBackdrop?.Dispose(); materialWindow?.Close(); backdrop.Dispose(); tray.Visible = false; tray.Dispose();
         Native.RemoveWindowSubclass(Handle, subclass, 1); Native.UnregisterPassiveWindow(Handle); settingsWindow?.Close(); if (MonitorOverride == null) { App.CloseSecondaryDocks(); Application.Current.Exit(); }
     }
+    internal bool CanInstallUpdate => !closing && settingsWindow == null && propertyEditors.Count == 0 && popupCount == 0 && !dragging;
+
     public void HandleCommand(string command)
     {
         switch (command)

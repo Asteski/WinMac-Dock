@@ -105,7 +105,7 @@ internal sealed partial class DockWindow
         materialRoot.Children.Add(materialOutline);
         Canvas.SetZIndex(genieHighlights, 2);
         materialRoot.Children.Add(genieHighlights);
-        materialWindow = new Window { Title = "WinMac Dock material surface", Content = materialRoot };
+        materialWindow = new Window { Title = L.Text("WinMac Dock material surface"), Content = materialRoot };
         materialHandle = WinRT.Interop.WindowNative.GetWindowHandle(materialWindow);
         Native.RegisterPassiveWindow(materialHandle);
         var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)materialWindow.AppWindow.Presenter;

@@ -8,10 +8,10 @@ public static class ItemPreferences
     private static DockItem Copy(DockItem item) => item with { Folder = item.Folder with { }, Snipping = item.Snipping with { }, ClickActions = item.ClickActions is { } actions ? actions with { } : null };
     public static void Remember(DockSettings settings, DockItem item, string? module = null)
     {
-        if (item.IsAutoUsbPin || item.IsDownloadedPin || item.Kind is ItemKind.Separator or ItemKind.Spacer) return;
+        if (item.IsAutoUsbPin || item.IsDownloadedPin || item.Kind is ItemKind.File or ItemKind.Separator or ItemKind.Spacer) return;
         settings.RememberedItemProperties[Key(item, module)] = Copy(item);
     }
     public static DockItem? Restore(DockSettings settings, DockItem item, string? module = null) =>
-        settings.RememberedItemProperties.TryGetValue(Key(item, module), out var saved)
+        item.Kind != ItemKind.File && settings.RememberedItemProperties.TryGetValue(Key(item, module), out var saved)
             ? Copy(saved) with { Id = item.Id, IsDownloadedPin = item.IsDownloadedPin } : null;
 }

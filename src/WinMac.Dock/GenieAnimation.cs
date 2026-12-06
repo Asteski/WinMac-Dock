@@ -2,21 +2,12 @@ namespace WinMac.Dock;
 
 internal sealed partial class DockWindow
 {
+#if WINMAC_EXPERIMENTAL_MINIMIZE_ANIMATION
     private readonly Dictionary<nint, uint> publishedGenieItems = [];
     private readonly Dictionary<uint, uint> genieTargets = [];
     private readonly uint genieLookupMessage = Native.RegisterWindowMessage("WinMac.Dock.GenieLookup.v3");
     private bool perWindowGenie;
 
-    private static bool GenieEventExists(string name)
-    {
-        try
-        {
-            if (!EventWaitHandle.TryOpenExisting(name, out var signal)) return false;
-            signal.Dispose();
-            return true;
-        }
-        catch (UnauthorizedAccessException) { return true; }
-    }
     private bool originalGenieActive;
 
     private void PublishOriginalGenieTargets()
@@ -97,4 +88,25 @@ internal sealed partial class DockWindow
             Native.PostMessage(task.Handle, 0x0112, minimize ? 0xF020u : 0xF120u, 0)) return;
         ShellService.Activate(task, minimize);
     }
+#else
+    // Keep Default selected at runtime even when an older configuration enabled Genie.
+    // The event is created once; no Genie tracking or target publication runs.
+    private readonly EventWaitHandle defaultMinimizeSignal = new(true,
+        EventResetMode.ManualReset, @"Local\WinMac.Dock.UseDefaultMinimize.v1");
+    private bool originalGenieActive => false;
+    private Microsoft.UI.Xaml.Thickness ArtworkOutlineThickness => DockOutlineThickness;
+    private void ActivateWithGenie(TaskWindow task, bool minimize) => ShellService.Activate(task, minimize);
+#endif
+
+    private static bool GenieEventExists(string name)
+    {
+        try
+        {
+            if (!EventWaitHandle.TryOpenExisting(name, out var signal)) return false;
+            signal.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; }
+    }
+
 }

@@ -14,21 +14,21 @@ internal sealed partial class DockWindow
     {
         aboutOwner = owner == null ? 0 : WinRT.Interop.WindowNative.GetWindowHandle(owner);
         if (aboutWindow != null) { PresentAbout(aboutWindow); return; }
-        var window = new Window { Title = "About WinMac Dock", SystemBackdrop = new MicaBackdrop() };
+        var window = new Window { Title = L.Text("About WinMac Dock"), SystemBackdrop = new MicaBackdrop() };
         aboutWindow = window;
         var iconPath = IconResources.PathFor(BundledIcons.Application);
         IconResources.SetWindowIcon(window);
         var panel = new StackPanel { Padding = new Thickness(32, 24, 32, 16), Spacing = 14, HorizontalAlignment = HorizontalAlignment.Stretch };
         var logo = new Image { Width = 64, Height = 64, Stretch = Stretch.Uniform };
         panel.Children.Add(logo);
-        panel.Children.Add(new TextBlock { Text = "WinMac Dock", FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
+        panel.Children.Add(new TextBlock { Text = L.Text("WinMac Dock"), FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
         var details = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-        details.Children.Add(new TextBlock { Text = $"Version: {DisplayVersion}", HorizontalAlignment = HorizontalAlignment.Center });
-        details.Children.Add(new TextBlock { Text = "Created by: Adam Kamienski", HorizontalAlignment = HorizontalAlignment.Center });
+        details.Children.Add(new TextBlock { Text = L.Format($"Version: {DisplayVersion}"), HorizontalAlignment = HorizontalAlignment.Center });
+        details.Children.Add(new TextBlock { Text = L.Text("Created by: Adam Kamienski"), HorizontalAlignment = HorizontalAlignment.Center });
         panel.Children.Add(details);
-        panel.Children.Add(new TextBlock { Text = "© 2026 Asteski", Opacity = .7, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
-        panel.Children.Add(new HyperlinkButton { Content = "GitHub page", NavigateUri = new Uri("https://github.com/Asteski"), HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(8, 4, 8, 4) });
-        var close = new Button { Content = "Close", Width = 90, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+        panel.Children.Add(new TextBlock { Text = L.Text("© 2026 Asteski"), Opacity = .7, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
+        panel.Children.Add(new HyperlinkButton { Content = L.Text("GitHub page"), NavigateUri = new Uri("https://github.com/Asteski"), HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(8, 4, 8, 4) });
+        var close = new Button { Content = L.Text("Close"), Width = 90, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
         close.Click += (_, _) => window.Close(); panel.Children.Add(close);
         var chrome = new WindowChrome(window, panel, Settings.Theme switch { DockTheme.Light => ElementTheme.Light, DockTheme.Dark => ElementTheme.Dark, _ => ElementTheme.Default });
         chrome.Root.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; window.Close(); } }), true);

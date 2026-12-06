@@ -1,5 +1,3 @@
-using System.Net.Http;
-using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -16,10 +14,6 @@ internal sealed partial class SettingsWindow
         if (checkForUpdates is { } check) _ = check();
     }
 
-    private const string DockReleaseApi = "https://api.github.com/repos/Asteski/WinMac-Dock/releases?per_page=20";
-    private const string DockReleasePage = "https://github.com/Asteski/WinMac-Dock/releases";
-    private static readonly HttpClient updateClient = new() { Timeout = TimeSpan.FromSeconds(10) };
-
     private static Microsoft.UI.Xaml.Media.SolidColorBrush StatusBrush(ElementTheme theme, int light, int dark)
     {
         int rgb = theme == ElementTheme.Dark ? dark : light;
@@ -30,7 +24,7 @@ internal sealed partial class SettingsWindow
     {
         var check = new Button
         {
-            Content = "Check for updates",
+            Content = L.Text("Check for updates"),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Padding = new Thickness(12, 5, 12, 5)
@@ -46,9 +40,9 @@ internal sealed partial class SettingsWindow
         }
 
         const string initialStatus = "Latest version: Not checked";
-        var status = new TextBlock { Text = initialStatus, Opacity = .75, TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { Text = L.Text(initialStatus), Opacity = .75, TextWrapping = TextWrapping.Wrap };
         bool closed = false;
-        Closed += (_, _) => { closed = true; status.Text = initialStatus; };
+        Closed += (_, _) => { closed = true; status.Text = L.Text(initialStatus); };
         int lightStatus = 0x005FB8, darkStatus = 0x60CDFF;
         void UpdateStatusColor() => status.Foreground = StatusBrush(status.ActualTheme, lightStatus, darkStatus);
         status.ActualThemeChanged += (_, _) => UpdateStatusColor();
@@ -58,11 +52,11 @@ internal sealed partial class SettingsWindow
             darkStatus = dark;
             status.Opacity = 1;
             status.Inlines.Clear();
-            status.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = message });
+            status.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = L.Text(message) });
             UpdateStatusColor();
         }
         var versions = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Top };
-        versions.Children.Add(new TextBlock { Text = $"Current version: {DockWindow.DisplayVersion}" });
+        versions.Children.Add(new TextBlock { Text = L.Format($"Current version: {DockWindow.DisplayVersion}") });
         versions.Children.Add(status);
         var row = new Grid { ColumnSpacing = 20 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -73,79 +67,73 @@ internal sealed partial class SettingsWindow
 
         var controls = new StackPanel { Tag = "Installed version", Spacing = 12, Padding = new Thickness(0, 8, 0, 8) };
         controls.Children.Add(row);
-        controls.Children.Add(new CheckBox { Content = "Download and install updates automatically", IsEnabled = false });
+        var automatic = new CheckBox
+        {
+            Content = L.Text("Download and install updates automatically"),
+            IsEnabled = DockUpdates.Supported,
+            IsChecked = DockUpdates.Supported && dock.Settings.AutomaticUpdates
+        };
+        automatic.Checked += (_, _) => { dock.Settings.AutomaticUpdates = true; UpdateApplyState(); };
+        automatic.Unchecked += (_, _) => { dock.Settings.AutomaticUpdates = false; UpdateApplyState(); };
+        controls.Children.Add(automatic);
         controls.Children.Add(new TextBlock
         {
-            Text = "Automatic installation is unavailable in this build.",
-            Opacity = .65,
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap
+            Text = L.Text(DockUpdates.Supported
+                ? "Checks for updates automatically. The dock will restart to install updates after Settings and item editors are closed. Windows may ask for administrator permission."
+                : "Automatic installation is unavailable in this build."),
+            Opacity = .65, FontSize = 12, TextWrapping = TextWrapping.Wrap
         });
-        var folder = new Button { Content = "Open configuration folder", HorizontalAlignment = HorizontalAlignment.Left };
+        var folder = new Button { Content = L.Text("Open configuration folder"), HorizontalAlignment = HorizontalAlignment.Left };
         folder.Click += (_, _) => dock.TryAction(() =>
         {
             Directory.CreateDirectory(Log.DirectoryPath);
             ShellService.Open(Log.DirectoryPath);
         });
-        controls.Children.Add(folder);
+        var releaseNotes = new Button { Content = L.Text("View release notes") };
+        releaseNotes.Click += (_, _) => dock.TryAction(() => ShellService.Open(DockUpdates.ReleasePage));
+        var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        links.Children.Add(folder);
+        links.Children.Add(releaseNotes);
+        controls.Children.Add(links);
         panel.Children.Add(controls);
 
-        async Task Check()
+        void RefreshUpdateStatus()
         {
-            if (closed || !check.IsEnabled) return;
-            check.IsEnabled = false;
-            ShowStatus("Checking for updates...", 0x005FB8, 0x60CDFF);
-            try
-            {
-                var latest = await ReadLatestDockVersion();
-                if (closed) return;
-                var installed = typeof(SettingsWindow).Assembly.GetName().Version;
-                if (installed == null) throw new InvalidOperationException("The installed version is unavailable.");
-                var current = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
-                bool prerelease = DockWindow.DisplayVersion.Contains("-RC", StringComparison.OrdinalIgnoreCase)
-                    || DockWindow.DisplayVersion.Contains("beta", StringComparison.OrdinalIgnoreCase)
-                    || DockWindow.DisplayVersion.Contains("Dev", StringComparison.OrdinalIgnoreCase);
-                string label = latest.Number + (latest.Prerelease ? " (prerelease)" : "");
-                bool available = latest.CompareTo(new DockReleaseVersion(current, prerelease)) > 0;
-                if (available) ShowStatus($"WinMac Dock {label} is available.", 0x974600, 0xFFB366);
-                else ShowStatus("You're up to date.", 0x0F6D32, 0x6CCB80);
-                if (available)
-                {
-                    var details = new Microsoft.UI.Xaml.Documents.Hyperlink();
-                    details.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "View release notes" });
-                    details.Click += (_, _) => dock.TryAction(() => ShellService.Open(DockReleasePage));
-                    status.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = " " });
-                    status.Inlines.Add(details);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Write(ex);
-                if (!closed) ShowStatus("Couldn't check for updates. Try again later.", 0xA4262C, 0xFF99A4);
-            }
-            finally { if (!closed) check.IsEnabled = true; }
+            if (closed) return;
+            check.IsEnabled = !DockUpdates.Busy;
+            if (DockUpdates.Status is { } message) ShowStatus(message, 0x005FB8, 0x60CDFF);
         }
+        DockUpdates.Changed += RefreshUpdateStatus;
+        Closed += (_, _) => DockUpdates.Changed -= RefreshUpdateStatus;
+        RefreshUpdateStatus();
+        async Task Check() => await DockUpdates.CheckAsync();
         checkForUpdates = Check;
         check.Click += async (_, _) => await Check();
     }
 
-    private static async Task<DockReleaseVersion> ReadLatestDockVersion()
+    private void AddLanguageRow()
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, DockReleaseApi);
-        request.Headers.UserAgent.ParseAdd("WinMac-Dock");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var response = await updateClient.SendAsync(request).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        using var releases = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
-
-        DockReleaseVersion? latest = null;
-        foreach (var release in releases.RootElement.EnumerateArray())
+        var languages = new[] { "" }.Concat(L.SupportedLanguages).ToArray();
+        var language = new ComboBox
         {
-            if (release.GetProperty("draft").GetBoolean()) continue;
-            string? tag = release.GetProperty("tag_name").GetString();
-            if (!DockReleaseVersion.TryParse(tag, release.GetProperty("prerelease").GetBoolean(), out var version)) continue;
-            if (latest == null || version.CompareTo(latest.Value) > 0) latest = version;
-        }
-        return latest ?? throw new InvalidDataException("GitHub did not return a versioned WinMac Dock release.");
+            ItemsSource = languages.Select(code => code.Length == 0 ? L.Text("Windows default") : System.Globalization.CultureInfo.GetCultureInfo(code).NativeName).ToArray(),
+            SelectedIndex = Math.Max(0, Array.IndexOf(languages, dock.Settings.Language))
+        };
+        language.SelectionChanged += (_, _) =>
+        {
+            if (language.SelectedIndex < 0) return;
+            dock.Settings.Language = languages[language.SelectedIndex];
+            UpdateApplyState();
+        };
+        var row = SettingRow("Dock display language", language);
+        var warning = new TextBlock { Text = L.Text("Experimental feature. Translations may be incomplete or inaccurate."), TextWrapping = TextWrapping.Wrap };
+        AddSettingDescription(row, warning);
+        warning.Opacity = 1;
+        void UpdateWarningColor() => warning.Foreground = StatusBrush(warning.ActualTheme, 0x974600, 0xFFB366);
+        warning.ActualThemeChanged += (_, _) => UpdateWarningColor();
+        UpdateWarningColor();
+        AddSettingDescription(row, new TextBlock { Text = L.Text("Apply your changes and restart WinMac Dock to change the display language."), TextWrapping = TextWrapping.Wrap, Opacity = .65 });
+        panel.Children.Add(row);
     }
+
 }

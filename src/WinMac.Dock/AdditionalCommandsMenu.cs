@@ -80,7 +80,7 @@ internal sealed partial class DockWindow
         commands.Items.Clear();
         if (item.AdditionalCommands == AdditionalCommandsVisibility.Submenu)
         {
-            var more = new MenuFlyoutSubItem { Text = ShellService.IsSnippingTool(item) ? "Tasks" : "Navigate to" };
+            var more = new MenuFlyoutSubItem { Text = ShellService.IsSnippingTool(item) ? L.Text("Tasks") : L.Text("Navigate to") };
             foreach (var entry in entries) more.Items.Add(entry);
             menu.Items.Add(more);
         }

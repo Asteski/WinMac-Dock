@@ -5,3 +5,4 @@ global using System.Linq;
 global using System.Threading;
 global using System.Threading.Tasks;
 global using WinMac.Dock.Core;
+global using L = WinMac.Dock.Core.Localization;

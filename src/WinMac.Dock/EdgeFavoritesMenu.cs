@@ -151,16 +151,16 @@ internal sealed partial class DockWindow
             }
         }
         catch (Exception ex) { Log.Write(ex); }
-        if (entries.Count == 0) entries.Add(new MenuFlyoutItem { Text = workspacesOnly ? "No workspaces found" : "No favorites found", IsEnabled = false });
+        if (entries.Count == 0) entries.Add(new MenuFlyoutItem { Text = workspacesOnly ? L.Text("No workspaces found") : L.Text("No favorites found"), IsEnabled = false });
         if (visibility == AdditionalCommandsVisibility.Submenu)
         {
-            var favorites = new MenuFlyoutSubItem { Text = workspacesOnly ? "Workspaces" : "Favorites", Icon = Glyph(workspacesOnly ? "\uE81E" : "\uE728") };
+            var favorites = new MenuFlyoutSubItem { Text = workspacesOnly ? L.Text("Workspaces") : L.Text("Favorites"), Icon = Glyph(workspacesOnly ? "\uE81E" : "\uE728") };
             foreach (var entry in entries) favorites.Items.Add(entry);
             menu.Items.Add(favorites);
         }
         else
         {
-            menu.Items.Add(new MenuFlyoutItem { Text = workspacesOnly ? "Workspaces" : "Favorites", IsEnabled = false });
+            menu.Items.Add(new MenuFlyoutItem { Text = workspacesOnly ? L.Text("Workspaces") : L.Text("Favorites"), IsEnabled = false });
             foreach (var entry in entries) menu.Items.Add(entry);
         }
         menu.Items.Add(new MenuFlyoutSeparator());

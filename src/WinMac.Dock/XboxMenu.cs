@@ -45,7 +45,7 @@ internal sealed partial class DockWindow
             }
             if (section.Games)
             {
-                var loading = new MenuFlyoutItem { Text = "Loading installed games�", IsEnabled = false };
+                var loading = new MenuFlyoutItem { Text = L.Text("Loading installed games�"), IsEnabled = false };
                 target.Add(loading); PopulateXboxGames(target, loading);
             }
             else
@@ -82,7 +82,7 @@ internal sealed partial class DockWindow
                 target.Insert(index++, entry);
             }
         }
-        catch (Exception ex) { Log.Write(ex); if (target.Contains(loading)) loading.Text = "Installed games could not be read"; }
+        catch (Exception ex) { Log.Write(ex); if (target.Contains(loading)) loading.Text = L.Text("Installed games could not be read"); }
     }
     private async Task LoadXboxGameIcon(ImageIcon icon, InstalledXboxGame game)
     {
@@ -103,7 +103,7 @@ internal sealed partial class DockWindow
     private void AddXboxOpen(MenuFlyout menu, DockEntry entry)
     {
         bool minimize = entry.Windows.Any(w => Native.IsWindow(w.Handle) && !Native.IsIconic(w.Handle));
-        var open = new MenuFlyoutItem { Text = minimize ? "Minimize Xbox" : "Open Xbox", Icon = new FontIcon { Glyph = "\uE9A1", FontFamily = xboxFont2, FontSize = 16 } };
+        var open = new MenuFlyoutItem { Text = minimize ? L.Text("Minimize Xbox") : L.Text("Open Xbox"), Icon = new FontIcon { Glyph = "\uE9A1", FontFamily = xboxFont2, FontSize = 16 } };
         open.Click += (_, _) => InvokeSingletonMenu(entry);
         menu.Items.Add(open);
     }

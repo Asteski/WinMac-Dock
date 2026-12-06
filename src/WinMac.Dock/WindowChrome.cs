@@ -7,12 +7,14 @@ internal sealed class WindowChrome
 {
     public Grid Root { get; } = new();
     private TextBlock? titleText;
-    public void SetTitle(string title) { if (titleText != null) titleText.Text = title; }
+    public void SetTitle(string title) { if (titleText != null) titleText.Text = L.Text(title); }
     public Image Icon { get; } = new() { Width = 16, Height = 16, Stretch = Stretch.Uniform };
     internal void ReleaseBody() => Root.Children.RemoveAt(1);
     public WindowChrome(Window window, FrameworkElement content, ElementTheme theme, FrameworkElement? center = null, FrameworkElement? navigation = null)
     {
         Root.RequestedTheme = theme;
+        content.Language = L.Language;
+        content.FlowDirection = L.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         Root.RowDefinitions.Add(new() { Height = new GridLength(center == null ? 32 : 48) });
         Root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var title = new Grid { Padding = new Thickness(navigation == null ? 12 : 3, 0, 144, 0), ColumnSpacing = 8 };

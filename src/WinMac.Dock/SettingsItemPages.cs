@@ -23,11 +23,11 @@ internal sealed partial class SettingsWindow
 
     private static void AddItemSettingsNavigation(NavigationView nav)
     {
-        var items = new NavigationViewItem { Content = "Dock items", Icon = DockWindow.Glyph("\uE81E"), SelectsOnInvoked = false };
+        var items = new NavigationViewItem { Content = L.Text("Dock items"), Icon = DockWindow.Glyph("\uE81E"), SelectsOnInvoked = false };
         foreach (var page in ItemSettingsPages)
             items.MenuItems.Add(new NavigationViewItem
             {
-                Content = page,
+                Content = L.Text(page),
                 Tag = page,
                 Icon = DockWindow.Glyph(page switch
                 {
@@ -64,10 +64,10 @@ internal sealed partial class SettingsWindow
         {
             var filter = new AutoSuggestBox
             {
-                PlaceholderText = "Search apps", QueryIcon = new SymbolIcon(Symbol.Find),
+                PlaceholderText = L.Text("Search apps"), QueryIcon = new SymbolIcon(Symbol.Find),
                 MaxWidth = 364, Height = 32, IsSuggestionListOpen = false
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(filter, "Search apps");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(filter, L.Text("Search apps"));
             var searchRow = new Grid();
             searchRow.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 364 });
             searchRow.Children.Add(filter);
@@ -84,13 +84,13 @@ internal sealed partial class SettingsWindow
         SortApplicationCards(applicationCards);
 
         if (installed is { Children.Count: 0 })
-            installed.Children.Add(new TextBlock { Text = "Pin an app to configure it here.", Margin = new Thickness(12) });
+            installed.Children.Add(new TextBlock { Text = L.Text("Pin an app to configure it here."), Margin = new Thickness(12) });
         if (page == "Folders" && categories[page].Children.Count == 0)
         {
             categories[page].Padding = new Thickness(24);
             categories[page].Children.Add(new TextBlock
             {
-                Text = "No folders are currently pinned.",
+                Text = L.Text("No folders are currently pinned."),
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             });
@@ -130,18 +130,18 @@ internal sealed partial class SettingsWindow
     {
         var sort = new ComboBox
         {
-            ItemsSource = new[] { "Name (A to Z)", "Name (Z to A)", "Date installed" },
+            ItemsSource = new[] { L.Text("Name (A to Z)"),L.Text("Name (Z to A)"),L.Text("Date installed") },
             SelectedIndex = applicationSortIndex
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sort, "Sort by");
-        ToolTipService.SetToolTip(sort, "Date installed uses the package install date or the executable creation date when available.");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sort, L.Text("Sort by"));
+        ToolTipService.SetToolTip(sort, L.Text("Date installed uses the package install date or the executable creation date when available."));
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var glyph = DockWindow.Glyph("\uE8CB");
         glyph.FontSize = 12;
         glyph.Opacity = .65;
         glyph.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(glyph);
-        row.Children.Add(new TextBlock { Text = "Sort by:", Opacity = .65, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = L.Text("Sort by:"), Opacity = .65, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(sort);
         var toolbar = new Grid { ColumnSpacing = 8 };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
@@ -192,9 +192,9 @@ internal sealed partial class SettingsWindow
             button.Resources["ToggleButtonForegroundPointerOver"] = Application.Current.Resources["TextFillColorPrimaryBrush"];
             button.Resources["ToggleButtonBackgroundCheckedPointerOver"] = button.Resources["ToggleButtonBackgroundChecked"];
             button.Resources["ToggleButtonForegroundCheckedPointerOver"] = button.Resources["ToggleButtonForegroundChecked"];
-            string label = $"{mode} view";
-            ToolTipService.SetToolTip(button, label);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+            string label = L.Format($"{L.Text(mode.ToString())} view");
+            ToolTipService.SetToolTip(button, L.Text(label));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, L.Text(label));
             button.Click += (_, _) =>
             {
                 applicationView = mode;
@@ -380,7 +380,7 @@ internal sealed partial class SettingsWindow
         var icon = DockWindow.Glyph(glyph);
         if (title == "System components") icon.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(SettingsIconFont);
         header.Children.Add(icon);
-        header.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new TextBlock { Text = L.Text(title), VerticalAlignment = VerticalAlignment.Center });
         var group = new Expander
         {
             Header = header,
@@ -495,9 +495,9 @@ internal sealed partial class SettingsWindow
         var actionGlyph = DockWindow.Glyph("\uE90F");
         actionGlyph.FontSize = 14;
         actionLabel.Children.Add(actionGlyph);
-        actionLabel.Children.Add(new TextBlock { Text = "Properties" });
+        actionLabel.Children.Add(new TextBlock { Text = L.Text("Properties") });
         properties.Content = actionLabel;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(properties, $"{title} properties");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(properties, L.Format($"{title} properties"));
         var row = SettingRow(title, properties);
         if (page == "Folders") AddSettingDescription(row, new TextBlock { Text = item.Target });
         properties.Width = double.NaN;
@@ -570,11 +570,11 @@ internal sealed partial class SettingsWindow
                 caption.Orientation = grid ? Orientation.Vertical : Orientation.Horizontal;
                 caption.Spacing = grid ? 8 : 10;
                 caption.HorizontalAlignment = grid ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-                var text = (TextBlock)labels.Children[0];
+                var text = (TextBlock)Microsoft.UI.Xaml.Automation.AutomationProperties.GetLabeledBy(row);
                 text.MaxWidth = grid ? 130 : list ? double.PositiveInfinity : 128;
                 text.MaxLines = 1;
                 text.TextTrimming = TextTrimming.CharacterEllipsis;
-                ToolTipService.SetToolTip(caption, title);
+                ToolTipService.SetToolTip(caption, L.Text(title));
                 row.RowDefinitions[0].Height = row.RowDefinitions[3].Height = new GridLength(1, GridUnitType.Star);
                 row.RowDefinitions[1].Height = row.RowDefinitions[2].Height = GridLength.Auto;
                 Grid.SetRow(caption, 1);
@@ -613,9 +613,9 @@ internal sealed partial class SettingsWindow
         var backGlyph = DockWindow.Glyph("\uE72B");
         backGlyph.FontSize = 12;
         backLabel.Children.Add(backGlyph);
-        backLabel.Children.Add(new TextBlock { Text = "Go back" });
+        backLabel.Children.Add(new TextBlock { Text = L.Text("Go back") });
         var back = new Button { Content = backLabel, HorizontalAlignment = HorizontalAlignment.Left };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(back, "Go back");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(back, L.Text("Go back"));
         double offset = 0;
         void OpenDetail()
         {
@@ -624,7 +624,7 @@ internal sealed partial class SettingsWindow
             offset = categoryScroll.VerticalOffset;
             detailBackHost.Content = back;
             detailBackHost.Visibility = Visibility.Visible;
-            categoryTitle.Text = title;
+            categoryTitle.Text = L.Text(title);
             categoryDescription.Visibility = Visibility.Collapsed;
             categoryScroll.Content = detail;
             categoryScroll.ChangeView(null, 0, null, true);
@@ -643,18 +643,19 @@ internal sealed partial class SettingsWindow
         row.Children.Add(caption);
         open.Child = null;
         var configure = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0) };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(configure, title);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(configure, L.Text(title));
         configure.Resources["ButtonBackground"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         configure.BorderThickness = new Thickness(0);
         configure.CornerRadius = open.CornerRadius;
         open.Child = configure;
         if (page == "Modules")
         {
-            configure.MinHeight = 68;
+            open.MinHeight = 68;
+            configure.VerticalAlignment = VerticalAlignment.Stretch;
             configure.CornerRadius = new CornerRadius(4);
             open.CornerRadius = configure.CornerRadius;
-            open.BorderThickness = new Thickness(0);
-            row.Padding = new Thickness(16, 10, 16, 10);
+            open.BorderThickness = new Thickness(1);
+            row.Padding = new Thickness(17, 10, 17, 10);
             row.Children.Remove(caption);
             caption.Children.Clear();
             row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = new GridLength(24) });
@@ -666,16 +667,12 @@ internal sealed partial class SettingsWindow
             glyph.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(glyph);
             row.Children.Add(labels);
-            labels.Spacing = 0;
+            labels.Spacing = 2;
             labels.Children.Add(new TextBlock
             {
                 Text = key switch
                 {
-                    "downloads" => "Folder flyout, automatic pinning, download indicator",
-                    "recyclebin" => "Empty confirmation, sounds, empty and full icons",
-                    "start" => "Icon style, colours, animation",
-                    "taskview" => "Task view icon and animation",
-                    _ => "Modern Search, custom icon, animation"
+                    "downloads" => L.Text("Folder flyout, automatic pinning, download indicator"),                    "recyclebin" => L.Text("Empty confirmation, sounds, empty and full icons"),                    "start" => L.Text("Icon style, colours, animation"),                    "taskview" => L.Text("Task view icon and animation"),                    _ => L.Text("Modern Search, custom icon, animation")
                 },
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
@@ -740,12 +737,12 @@ internal sealed partial class SettingsWindow
         void Sound(string label, string path, Action<string> set, bool empty)
         {
             var name = new TextBlock { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis };
-            var reset = new Button { Content = "Reset" };
-            var browse = new Button { Content = "Browse..." };
+            var reset = new Button { Content = L.Text("Reset") };
+            var browse = new Button { Content = L.Text("Browse...") };
 
             void Update(string value)
             {
-                name.Text = value.Length == 0 ? "Default" : Path.GetFileName(value);
+                name.Text = value.Length == 0 ? L.Text("Default") : Path.GetFileName(value);
                 ToolTipService.SetToolTip(name, value.Length == 0 ? null : value);
                 reset.IsEnabled = value.Length > 0;
             }
@@ -783,8 +780,8 @@ internal sealed partial class SettingsWindow
             actions.Children.Add(name);
             actions.Children.Add(reset);
             var preview = new Button { Content = new FontIcon { Glyph = "\uE768", FontSize = 14 } };
-            ToolTipService.SetToolTip(preview, "Play sound preview");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(preview, $"Preview {label}");
+            ToolTipService.SetToolTip(preview, L.Text("Play sound preview"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(preview, L.Format($"Preview {label}"));
             preview.Click += async (_, _) =>
             {
                 if (recycleSoundPreviewPlaying) return;
@@ -794,7 +791,7 @@ internal sealed partial class SettingsWindow
                 {
                     bool played = await ShellService.PlayRecycleSoundAsync(empty, item.RecycleSoundVolume(empty), path);
                     if (!played && body.XamlRoot != null)
-                        await new ContentDialog { Title = "Cannot play sound", Content = "Check that the WAV or MP3 file is available and valid.", CloseButtonText = "OK", XamlRoot = body.XamlRoot }.ShowAsync();
+                        await new ContentDialog { Title = L.Text("Cannot play sound"), Content = L.Text("Check that the WAV or MP3 file is available and valid."), CloseButtonText = L.Text("OK"), XamlRoot = body.XamlRoot }.ShowAsync();
                 }
                 catch (Exception ex) { Log.Write(ex); }
                 finally
@@ -811,22 +808,22 @@ internal sealed partial class SettingsWindow
             volumePanel.Children.Add(slider);
             var volumeFlyout = new Flyout { Content = volumePanel };
             var volume = new Button { Content = new FontIcon { Glyph = "\uE767", FontSize = 16 }, Flyout = volumeFlyout };
-            ToolTipService.SetToolTip(volume, $"{label} volume");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(volume, $"{label} volume");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, $"{label} volume (percent)");
+            ToolTipService.SetToolTip(volume, L.Format($"{label} volume"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(volume, L.Format($"{label} volume"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, L.Format($"{label} volume (percent)"));
             bool syncingVolume = false;
             volumeFlyout.Opening += (_, _) =>
             {
                 syncingVolume = true;
                 slider.Value = item.RecycleSoundVolume(empty);
-                volumeLabel.Text = $"{item.RecycleSoundVolume(empty)}%";
+                volumeLabel.Text = L.Format($"{item.RecycleSoundVolume(empty)}%");
                 syncingVolume = false;
             };
             slider.ValueChanged += (_, _) =>
             {
                 if (syncingVolume) return;
                 SetVolume((int)Math.Round(slider.Value));
-                volumeLabel.Text = $"{item.RecycleSoundVolume(empty)}%";
+                volumeLabel.Text = L.Format($"{item.RecycleSoundVolume(empty)}%");
                 Changed();
             };
             actions.Children.Add(volume);
@@ -878,14 +875,14 @@ internal sealed partial class SettingsWindow
         if (key == "downloads")
         {
             var target = new TextBox { Text = item.Target };
-            var browse = new Button { Content = "Browse\u2026" };
+            var browse = new Button { Content = L.Text("Browse\u2026") };
             var targetRow = new Grid { Tag = "Target", ColumnSpacing = 6 };
             targetRow.ColumnDefinitions.Add(new ColumnDefinition());
             targetRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(browse, 1);
             targetRow.Children.Add(target);
             targetRow.Children.Add(browse);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, "Target");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(target, L.Text("Target"));
             void SetTarget(string path)
             {
                 if (!string.IsNullOrWhiteSpace(path) && item.Target != path.Trim()) { item.Target = path.Trim(); Changed(); }
@@ -899,7 +896,7 @@ internal sealed partial class SettingsWindow
             Group("Folder flyout");
             void Choice(string label, string[] options, int index, Action<int> set)
             {
-                var choice = new ComboBox { ItemsSource = options, SelectedIndex = index };
+                var choice = new ComboBox { ItemsSource = options.Select(L.Text).ToArray(), SelectedIndex = index };
                 choice.SelectionChanged += (_, _) => { if (choice.SelectedIndex >= 0) { set(choice.SelectedIndex); Changed(); } };
                 AddCardRow(label, choice);
             }
@@ -919,7 +916,7 @@ internal sealed partial class SettingsWindow
                 AddCardRow(label, slider);
             }
             SplitCard();
-            Toggle("Hide folder name header", item.Folder.HideFolderNameInGrid ?? false, value => item.Folder.HideFolderNameInGrid = value);
+            Toggle("Disable flyout header", item.Folder.HideFolderNameInGrid ?? false, value => item.Folder.HideFolderNameInGrid = value);
             Toggle("Show files only", item.Folder.FilesOnly, v => item.Folder.FilesOnly = v);
             Toggle("Display files from bottom to top", !item.Folder.Descending, v => item.Folder.Descending = !v);
             Group("New downloads");
@@ -989,7 +986,7 @@ internal sealed partial class SettingsWindow
             Group("Context menu");
             foreach (var cmd in commands)
             {
-                var menu = new ComboBox { ItemsSource = new[] { "Show in main menu", "Show in submenu", "Hide" }, SelectedIndex = (int)cmd.Value };
+                var menu = new ComboBox { ItemsSource = new[] { L.Text("Show in main menu"),L.Text("Show in submenu"),L.Text("Hide") }, SelectedIndex = (int)cmd.Value };
                 menu.SelectionChanged += (_, _) => { if (menu.SelectedIndex >= 0) { cmd.Set((AdditionalCommandsVisibility)menu.SelectedIndex); Changed(); } };
                 AddCardRow(cmd.Label, menu);
             }
@@ -1003,7 +1000,7 @@ internal sealed partial class SettingsWindow
         var updatePresetCaptions = new List<Action>();
         void Icon(string label, string value, Action<string> set, string defaultValue = "")
         {
-            var browse = new Button { Content = "Browse..." };
+            var browse = new Button { Content = L.Text("Browse...") };
             string bundledDefault = item.Kind switch
             {
                 ItemKind.StartMenu => BundledIcons.Start,
@@ -1013,14 +1010,14 @@ internal sealed partial class SettingsWindow
             };
             bool IsDefault(string path) => path == defaultValue || (bundledDefault.Length > 0
                 && string.Equals(BundledIcons.Portable(path), bundledDefault, StringComparison.OrdinalIgnoreCase));
-            var reset = new Button { Content = "Restore default", IsEnabled = !IsDefault(value) };
-            var file = new TextBlock { Text = IsDefault(value) ? "Default" : Path.GetFileName(value), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 180, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            var reset = new Button { Content = L.Text("Restore default"), IsEnabled = !IsDefault(value) };
+            var file = new TextBlock { Text = IsDefault(value) ? L.Text("Default") : Path.GetFileName(value), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 180, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
             void RefreshCaption()
             {
                 string style = ModuleIconPresentation.SelectedStyle(item);
                 bool preset = (item.Kind is ItemKind.StartMenu or ItemKind.Search) && style is not ("default" or "custom");
                 int index = preset ? Array.IndexOf(ModuleIconPresentation.Styles(item.Kind), style) : -1;
-                file.Text = index >= 0 ? ModuleIconPresentation.Labels(item.Kind)[index] : IsDefault(value) ? "Default" : Path.GetFileName(value);
+                file.Text = index >= 0 ? L.Text(ModuleIconPresentation.Labels(item.Kind)[index]) : IsDefault(value) ? L.Text("Default") : Path.GetFileName(value);
                 file.FontStyle = index >= 0 ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
                 if (index >= 0)
                     file.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(file.ActualTheme == ElementTheme.Dark
@@ -1063,14 +1060,14 @@ internal sealed partial class SettingsWindow
             if (label is "Dark icon" or "Dark empty icon") buttons.Children.Add(link);
             else if (label == "Dark full icon") buttons.Children.Add(fullLink);
             buttons.Children.Add(reset);
-            var preview = new Button { Content = "Preview" };
+            var preview = new Button { Content = L.Text("Preview") };
             preview.Click += async (_, _) =>
             {
                 var previewImage = new Image { Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Center };
                 var previewName = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 260 };
                 var mode = new TextBlock
                 {
-                Text = label switch { "Default / light icon" => "Default", "Dark icon" => "Dark mode", _ => label },
+                Text = label switch { "Default / light icon" => L.Text("Default"),"Dark icon" => L.Text("Dark mode"),_ => L.Text(label) },
                 HorizontalAlignment = HorizontalAlignment.Center
                 };
                 var content = new StackPanel { Spacing = 8, Padding = new Thickness(4) };
@@ -1133,7 +1130,7 @@ internal sealed partial class SettingsWindow
             if (ModuleIconPresentation.IsModule(item))
             {
                 var styles = ModuleIconPresentation.Styles(item.Kind);
-                var choice = new ComboBox { ItemsSource = ModuleIconPresentation.Labels(item.Kind), SelectedIndex = Array.IndexOf(styles, ModuleIconPresentation.SelectedStyle(item)) };
+                var choice = new ComboBox { ItemsSource = ModuleIconPresentation.Labels(item.Kind).Select(L.Text).ToArray(), SelectedIndex = Array.IndexOf(styles, ModuleIconPresentation.SelectedStyle(item)) };
                 choice.SelectionChanged += (_, _) => { if (choice.SelectedIndex >= 0) { item.ModuleIconStyle = styles[choice.SelectedIndex]; foreach (var update in updatePresetCaptions) update(); Changed(); } };
                 AddCardRow("Icon style", choice);
                 Toggle("Disable icon animation", item.DisableModuleIconAnimation, v => item.DisableModuleIconAnimation = v);
@@ -1147,10 +1144,10 @@ internal sealed partial class SettingsWindow
         foreach (var (label, style) in PinIndicatorOptions(item, key))
         {
             Group(key == "downloads" ? "Indicator" : $"{label} indicator");
-            var shape = new ComboBox { ItemsSource = new[] { "Use automatic item shape", "Pill", "Circle" }, SelectedIndex = (int?)style.Shape + 1 ?? 0 };
+            var shape = new ComboBox { ItemsSource = new[] { L.Text("Use automatic item shape"),L.Text("Pill"),L.Text("Circle") }, SelectedIndex = (int?)style.Shape + 1 ?? 0 };
             shape.SelectionChanged += (_, _) => { style.Shape = shape.SelectedIndex > 0 ? (ItemIndicatorShape)(shape.SelectedIndex - 1) : null; Changed(); };
             AddCardRow($"{label} indicator shape", shape);
-            var size = new ComboBox { ItemsSource = new[] { "Default", "Small", "Medium", "Large" }, SelectedIndex = (int?)style.Size + 1 ?? 0 };
+            var size = new ComboBox { ItemsSource = new[] { L.Text("Default"),L.Text("Small"),L.Text("Medium"),L.Text("Large") }, SelectedIndex = (int?)style.Size + 1 ?? 0 };
             size.SelectionChanged += (_, _) => { style.Size = size.SelectedIndex > 0 ? (IndicatorPillSize)(size.SelectedIndex - 1) : null; Changed(); };
             AddCardRow($"{label} indicator size", size);
             string colour = $"{label} indicator colour";

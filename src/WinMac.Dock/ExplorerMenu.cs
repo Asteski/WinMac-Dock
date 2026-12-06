@@ -195,7 +195,7 @@ internal sealed partial class DockWindow
                 menu.Items.Add(new MenuFlyoutSeparator());
                 submenuBoundaryAdded = true;
             }
-            var submenu = new MenuFlyoutSubItem { Text = pinned ? "Pinned" : "Recent items", Icon = Glyph(pinned ? "\uE718" : "\uE81C") };
+            var submenu = new MenuFlyoutSubItem { Text = pinned ? L.Text("Pinned") : L.Text("Recent items"), Icon = Glyph(pinned ? "\uE718" : "\uE81C") };
             bool grouped = !pinned && item is { ShowRecentFiles: true, ShowRecentFolders: true };
             bool? previousFolder = null;
             foreach (var location in entries.OrderBy(p => grouped && p.Folder))
@@ -203,7 +203,7 @@ internal sealed partial class DockWindow
                 if (grouped && previousFolder != location.Folder)
                 {
                     if (previousFolder.HasValue) submenu.Items.Add(new MenuFlyoutSeparator());
-                    submenu.Items.Add(new MenuFlyoutItem { Text = location.Folder ? "Folders" : "Files", IsEnabled = false });
+                    submenu.Items.Add(new MenuFlyoutItem { Text = location.Folder ? L.Text("Folders") : L.Text("Files"), IsEnabled = false });
                     previousFolder = location.Folder;
                 }
                 var icon = new ImageIcon();

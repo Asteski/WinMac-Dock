@@ -12,7 +12,7 @@ internal static class ShortcutIconPicker
         int count = IconService.ResourceIconCount(path);
         if (count == 0) throw new InvalidOperationException("This file contains no selectable icons.");
         var result = new TaskCompletionSource<string?>();
-        var window = new Window { Title = "Choose an icon", SystemBackdrop = new MicaBackdrop() };
+        var window = new Window { Title = L.Text("Choose an icon"), SystemBackdrop = new MicaBackdrop() };
         bool closed = false;
         window.Closed += (_, _) => { closed = true; result.TrySetResult(null); };
         IconResources.SetWindowIcon(window);
@@ -26,8 +26,8 @@ internal static class ShortcutIconPicker
         ScrollViewer.SetHorizontalScrollMode(icons, ScrollMode.Disabled);
         layout.Children.Add(icons);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
-        var cancel = new Button { Content = "Cancel" };
-        var choose = new Button { Content = "Choose", IsEnabled = false };
+        var cancel = new Button { Content = L.Text("Cancel") };
+        var choose = new Button { Content = L.Text("Choose"), IsEnabled = false };
         icons.SelectionChanged += (_, _) => choose.IsEnabled = icons.SelectedItem != null;
         cancel.Click += (_, _) => window.Close();
         choose.Click += (_, _) => { if (icons.SelectedItem is FrameworkElement selected) { result.TrySetResult(path + "," + selected.Tag); window.Close(); } };

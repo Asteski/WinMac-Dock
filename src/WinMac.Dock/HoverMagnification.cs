@@ -318,7 +318,7 @@ internal sealed partial class DockWindow
 
         var proxy = new Grid { Width = tile.Width, Height = tile.Height, UseLayoutRounding = false, IsHitTestVisible = false };
         var frame = new Border { Background = snapshot.Background, Width = snapshot.Width, Height = snapshot.Height,
-            CornerRadius = snapshot.CornerRadius, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = snapshot.CornerRadius, HorizontalAlignment = snapshot.HorizontalAlignment, VerticalAlignment = snapshot.VerticalAlignment,
             UseLayoutRounding = false };
         var icon = new Image { Width = badge.Width, Height = badge.Height, Stretch = badge.Stretch,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, UseLayoutRounding = false };

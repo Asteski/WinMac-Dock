@@ -20,7 +20,7 @@ internal sealed class ItemPropertiesWindow : Window
     private readonly TextBox name, target, arguments, working, icon, darkIcon, identity;
     private readonly TextBox recycleEmpty = new(), recycleFull = new(), recycleEmptyDark = new(), recycleFullDark = new();
     private readonly List<Func<Task>> recyclePreviewUpdates = [];
-    private readonly Button apply = new() { Content = "Apply", Width = 84, IsEnabled = false };
+    private readonly Button apply = new() { Content = L.Text("Apply"), Width = 84, IsEnabled = false };
     private readonly List<Func<object?>> editValues = [];
     private readonly HashSet<FrameworkElement> trackedEdits = [];
     private string appliedValues = "";
@@ -34,8 +34,8 @@ internal sealed class ItemPropertiesWindow : Window
             IsChecked = linked, Content = new FontIcon { Glyph = "\uE71B", FontSize = 16 },
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTipService.SetToolTip(button, "Link light and dark icons");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Link light and dark icons");
+        ToolTipService.SetToolTip(button, L.Text("Link light and dark icons"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, L.Text("Link light and dark icons"));
         return button;
     }
     private bool linkForEditedIcons;
@@ -134,7 +134,7 @@ internal sealed class ItemPropertiesWindow : Window
         preferenceKey = key; this.dock = dock; this.item = item;
         iconLink = CreateIconLink(item.LinkThemeIcons);
         linkForEditedIcons = item.LinkThemeIcons;
-        Title = $"{item.Name} Properties"; SystemBackdrop = new MicaBackdrop();
+        Title = L.Format($"{item.Name} Properties"); SystemBackdrop = new MicaBackdrop();
         IconResources.SetWindowIcon(this);
         AppWindow.TitleBar.IconShowOptions = Microsoft.UI.Windowing.IconShowOptions.ShowIconAndSystemMenu;
         panel.RequestedTheme = dock.Settings.Theme switch { DockTheme.Light => ElementTheme.Light, DockTheme.Dark => ElementTheme.Dark, _ => ElementTheme.Default };
@@ -223,12 +223,12 @@ internal sealed class ItemPropertiesWindow : Window
         }
         if (item.Kind == ItemKind.RecycleBin)
         {
-            confirmRecycleBinEmpty = new CheckBox { Content = "Display confirmation dialog before deleting", IsChecked = item.ConfirmRecycleBinEmpty };
+            confirmRecycleBinEmpty = new CheckBox { Content = L.Text("Display confirmation dialog before deleting"), IsChecked = item.ConfirmRecycleBinEmpty };
             launchOptions.Children.Add(confirmRecycleBinEmpty);
         }
         else if (ShellService.SupportsAdministratorLaunch(item) && !downloads && !startMenu)
         {
-            runAsAdministrator = new CheckBox { Content = "Run as administrator", IsChecked = item.RunAsAdministrator };
+            runAsAdministrator = new CheckBox { Content = L.Text("Run as administrator"), IsChecked = item.RunAsAdministrator };
             launchOptions.Children.Add(runAsAdministrator);
         }
         if (launchOptions.Children.Count > 0) panel.Children.Add(launchOptions);
@@ -246,14 +246,15 @@ internal sealed class ItemPropertiesWindow : Window
         }
         if (!downloads && item.Kind is ItemKind.File or ItemKind.Folder)
         {
-            thumbnail = new ToggleSwitch { Header = "Show as thumbnail in dock", IsOn = item.ShowThumbnail || item.Folder.StackIcon };
+            thumbnail = new ToggleSwitch { Header = L.Text("Show as a thumbnail"), IsOn = item.ShowThumbnail || item.Folder.StackIcon };
             panel.Children.Add(thumbnail);
         }
         if (downloads)
         {
-            downloadsView = new ComboBox { Header = "Show content as", ItemsSource = DockWindow.FolderViewChoices(item), SelectedItem = item.Folder.View, MinWidth = 180 };
-            downloadsSort = new ComboBox { Header = "Sort by", ItemsSource = new[] { "Name", "Size", "Date modified", "Date created", "Type" }, SelectedIndex = (int)item.Folder.Sort, MinWidth = 180 };
-            downloadsDisplay = new ComboBox { Header = "Display as", ItemsSource = new[] { "Folder", "Stack" }, SelectedIndex = item.ShowThumbnail || item.Folder.StackIcon ? 1 : 0, MinWidth = 180 };
+            var viewChoices = DockWindow.FolderViewChoices(item).Select(view => new ComboBoxItem { Content = L.Text(view.ToString()), Tag = view }).ToArray();
+            downloadsView = new ComboBox { Header = SettingsBadge.Caption(new TextBlock { Text = L.Text("Show content as") }, "New"), ItemsSource = viewChoices, SelectedItem = viewChoices.FirstOrDefault(choice => (FolderView)choice.Tag == item.Folder.View), MinWidth = 180 };
+            downloadsSort = new ComboBox { Header = L.Text("Sort by"), ItemsSource = new[] { L.Text("Name"),L.Text("Size"),L.Text("Date modified"),L.Text("Date created"),L.Text("Type") }, SelectedIndex = (int)item.Folder.Sort, MinWidth = 180 };
+            downloadsDisplay = new ComboBox { Header = L.Text("Display as"), ItemsSource = new[] { L.Text("Folder"),L.Text("Stack") }, SelectedIndex = item.ShowThumbnail || item.Folder.StackIcon ? 1 : 0, MinWidth = 180 };
             var downloadsOptions = new Grid { ColumnSpacing = 12 };
             var dropdowns = new[] { downloadsView, downloadsSort, downloadsDisplay };
             for (int column = 0; column < dropdowns.Length; column++)
@@ -265,7 +266,7 @@ internal sealed class ItemPropertiesWindow : Window
                 downloadsOptions.Children.Add(dropdowns[column]);
             }
             panel.Children.Add(downloadsOptions);
-            folderPrimaryToggle = new ToggleSwitch { Header = DockWindow.IsDownloads(item) ? "Disable flyout header" : "Sort ascending", IsOn = DockWindow.IsDownloads(item) ? item.Folder.HideFolderNameInGrid == true : !item.Folder.Descending };
+            folderPrimaryToggle = new ToggleSwitch { Header = DockWindow.IsDownloads(item) ? L.Text("Disable flyout header") : L.Text("Sort ascending"), IsOn = DockWindow.IsDownloads(item) ? item.Folder.HideFolderNameInGrid == true : !item.Folder.Descending };
             var gridLayout = new Grid { ColumnSpacing = 24, Margin = new Thickness(0, 12, 0, 0) };
             gridLayout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             gridLayout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -273,7 +274,7 @@ internal sealed class ItemPropertiesWindow : Window
             downloadsGridColumns = GridSizeSlider("Grid columns", item.Folder.GridColumns);
             gridLayout.Children.Add(downloadsGridRows); Grid.SetColumn(downloadsGridColumns, 1); gridLayout.Children.Add(downloadsGridColumns);
             panel.Children.Add(gridLayout);
-            downloadsFilesOnly = new ToggleSwitch { Header = "Show files only", IsOn = item.Folder.FilesOnly };
+            downloadsFilesOnly = new ToggleSwitch { Header = L.Text("Show files only"), IsOn = item.Folder.FilesOnly };
             var toggles = new Grid { ColumnSpacing = 24 };
             toggles.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             toggles.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -281,22 +282,21 @@ internal sealed class ItemPropertiesWindow : Window
             panel.Children.Add(toggles);
             if (!DockWindow.IsDownloads(item))
             {
-                hideFolderName = new CheckBox { Content = "Hide folder name header", IsChecked = item.Folder.HideFolderNameInGrid ?? false, IsEnabled = downloadsView.SelectedIndex is 0 or 1 };
-                downloadsView.SelectionChanged += (_, _) => hideFolderName.IsEnabled = downloadsView.SelectedIndex is 0 or 1;
+                hideFolderName = new CheckBox { Content = L.Text("Disable flyout header"), IsChecked = item.Folder.HideFolderNameInGrid ?? false };
                 panel.Children.Add(hideFolderName);
             }
         }
         else { downloadsView = null; downloadsSort = null; }
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        var ok = new Button { Content = "OK", Width = 84 }; ok.Click += (_, _) => Save(true);
-        var cancel = new Button { Content = "Cancel", Width = 84 }; cancel.Click += (_, _) => Close();
+        var ok = new Button { Content = L.Text("OK"), Width = 84 }; ok.Click += (_, _) => Save(true);
+        var cancel = new Button { Content = L.Text("Cancel"), Width = 84 }; cancel.Click += (_, _) => Close();
         apply.Click += (_, _) => Save(false);
         actions.Children.Add(ok); actions.Children.Add(cancel); actions.Children.Add(apply);
         var buttons = new Grid();
         buttons.Children.Add(actions);
         if (SettingsWindow.AdvancedKey(item) is string advancedKey)
         {
-            var more = new HyperlinkButton { Content = "More settings…", HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            var more = new HyperlinkButton { Content = L.Text("More settings…"), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
             more.Click += (_, _) => dock.ShowAdvancedItem(advancedKey);
             buttons.Children.Add(more);
         }
@@ -387,19 +387,19 @@ internal sealed class ItemPropertiesWindow : Window
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
             work.Left + (work.Width - width) / 2, work.Top + (work.Height - height) / 2, width, height));
     }
-    private static ComboBox CommandsDropdown(string header, AdditionalCommandsVisibility value) => new() { Header = header, ItemsSource = new[] { "Show in main menu", "Show in submenu", "Hide" }, SelectedIndex = Math.Clamp((int)value, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private static ComboBox CommandsDropdown(string header, AdditionalCommandsVisibility value) => new() { Header = L.Text(header), ItemsSource = new[] { L.Text("Show in main menu"),L.Text("Show in submenu"),L.Text("Hide") }, SelectedIndex = Math.Clamp((int)value, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch };
     internal static Slider GridSizeSlider(string header, int value)
     {
-        var slider = new Slider { Header = header, Minimum = 1, Maximum = 7, StepFrequency = 1,
+        var slider = new Slider { Header = L.Text(header), Minimum = 1, Maximum = 7, StepFrequency = 1,
             SnapsTo = Microsoft.UI.Xaml.Controls.Primitives.SliderSnapsTo.StepValues,
             Value = Math.Clamp(value, 1, 7), IsThumbToolTipEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch };
         return slider;
     }
     private TextBox CaptureFolderField(string header, string value)
     {
-        var box = new TextBox { Header = header, Text = value, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var box = new TextBox { Header = L.Text(header), Text = value, HorizontalAlignment = HorizontalAlignment.Stretch };
         panel.Children.Add(box);
-        var browse = new Button { Content = "Browse\u2026" }; panel.Children.Add(browse);
+        var browse = new Button { Content = L.Text("Browse\u2026") }; panel.Children.Add(browse);
         browse.Click += async (_, _) =>
         {
             try
@@ -412,12 +412,12 @@ internal sealed class ItemPropertiesWindow : Window
     }
     private TextBox Field(string header, string value, bool browse = false)
     {
-        var box = new TextBox { Header = header, Text = value, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var box = new TextBox { Header = L.Text(header), Text = value, HorizontalAlignment = HorizontalAlignment.Stretch };
         if (!browse) { panel.Children.Add(box); return box; }
         var row = new Grid { ColumnSpacing = 4 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var button = new Button { Content = "Browse\u2026", VerticalAlignment = VerticalAlignment.Bottom };
+        var button = new Button { Content = L.Text("Browse\u2026"), VerticalAlignment = VerticalAlignment.Bottom };
         Grid.SetColumn(button, 1);
         row.Children.Add(box);
         row.Children.Add(button);
@@ -437,7 +437,7 @@ internal sealed class ItemPropertiesWindow : Window
                     if (selected != null && !closed) box.Text = selected;
                 }
             }
-            catch (Exception ex) { Log.Write(ex); if (!closed) await new ContentDialog { XamlRoot = panel.XamlRoot, Title = "Cannot browse", Content = ex.Message, CloseButtonText = "OK" }.ShowAsync(); }
+            catch (Exception ex) { Log.Write(ex); if (!closed) await new ContentDialog { XamlRoot = panel.XamlRoot, Title = L.Text("Cannot browse"), Content = ex.Message, CloseButtonText = L.Text("OK") }.ShowAsync(); }
         };
         return box;
     }
@@ -446,12 +446,12 @@ internal sealed class ItemPropertiesWindow : Window
         string[] styles = ModuleIconPresentation.Styles(item.Kind);
         var choice = new ComboBox
         {
-            Header = "Icon style", ItemsSource = ModuleIconPresentation.Labels(item.Kind),
+            Header = L.Text("Icon style"), ItemsSource = ModuleIconPresentation.Labels(item.Kind).Select(L.Text).ToArray(),
             SelectedIndex = Math.Max(0, Array.IndexOf(styles, ModuleIconPresentation.SelectedStyle(item))),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         panel.Children.Add(choice);
-        moduleAnimation = new ToggleSwitch { Header = "Disable icon animation", IsOn = item.DisableModuleIconAnimation };
+        moduleAnimation = new ToggleSwitch { Header = L.Text("Disable icon animation"), IsOn = item.DisableModuleIconAnimation };
         panel.Children.Add(moduleAnimation);
         AddItemIconCards();
         var customIcons = panel.Children[^1];
@@ -483,14 +483,14 @@ internal sealed class ItemPropertiesWindow : Window
             bool dark = column == 1;
             var box = dark ? darkIcon : icon;
             var card = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch };
-            card.Children.Add(new TextBlock { Text = dark ? "Dark mode icon (optional)" : "Default / Light mode icon", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
+            card.Children.Add(new TextBlock { Text = dark ? L.Text("Dark mode icon (optional)") : L.Text("Default / Light mode icon"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
             var image = new Image { Width = 48, Height = 48, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
             card.Children.Add(image);
             var filename = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center, MaxLines = 1 };
             card.Children.Add(filename);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-            var reset = new Button { Content = "Restore default" };
-            var browse = new Button { Content = "Browse\u2026" };
+            var reset = new Button { Content = L.Text("Restore default") };
+            var browse = new Button { Content = L.Text("Browse\u2026") };
             actions.Children.Add(reset); actions.Children.Add(browse); card.Children.Add(actions);
             int revision = 0;
             async Task Update()
@@ -508,7 +508,7 @@ internal sealed class ItemPropertiesWindow : Window
                 bool isDefault = string.IsNullOrEmpty(custom) || string.Equals(resolved, defaultPath, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(resolved, ShortcutIconTarget.DefaultIcon, StringComparison.OrdinalIgnoreCase);
                 filename.Text = preset || (ModuleIconPresentation.IsModule(moduleDraft) && isDefault)
-                    ? ModuleIconPresentation.Name(moduleDraft) : isDefault ? "Default" : Path.GetFileName(custom);
+                    ? ModuleIconPresentation.Name(moduleDraft) : isDefault ? L.Text("Default") : Path.GetFileName(custom);
                 reset.IsEnabled = !preset && !isDefault;
                 ToolTipService.SetToolTip(filename, isDefault ? null : path);
                 var source = await IconService.Load(path, imageFile: !string.IsNullOrEmpty(custom), requestedPixels: 64);
@@ -547,11 +547,11 @@ internal sealed class ItemPropertiesWindow : Window
         int count = IconService.ResourceIconCount(path);
         if (count <= 0)
         {
-            await new ContentDialog { XamlRoot = panel.XamlRoot, Title = "No icons found", Content = "This file contains no selectable icons.", CloseButtonText = "OK" }.ShowAsync();
+            await new ContentDialog { XamlRoot = panel.XamlRoot, Title = L.Text("No icons found"), Content = L.Text("This file contains no selectable icons."), CloseButtonText = L.Text("OK") }.ShowAsync();
             return null;
         }
         var grid = new GridView { SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = false, MaxHeight = 380, MinWidth = 420 };
-        var dialog = new ContentDialog { XamlRoot = panel.XamlRoot, Title = "Choose an icon", Content = grid, PrimaryButtonText = "OK", CloseButtonText = "Cancel", IsPrimaryButtonEnabled = false, DefaultButton = ContentDialogButton.Primary };
+        var dialog = new ContentDialog { XamlRoot = panel.XamlRoot, Title = L.Text("Choose an icon"), Content = grid, PrimaryButtonText = L.Text("OK"), CloseButtonText = L.Text("Cancel"), IsPrimaryButtonEnabled = false, DefaultButton = ContentDialogButton.Primary };
         grid.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = grid.SelectedItem != null;
         bool dismissed = false;
         dialog.Closed += (_, _) => dismissed = true;
@@ -589,13 +589,13 @@ internal sealed class ItemPropertiesWindow : Window
                 ? (isFull ? recycleDefaults.RecycleFullDarkIcon : recycleDefaults.RecycleEmptyDarkIcon)
                 : (isFull ? recycleDefaults.RecycleFullIcon : recycleDefaults.RecycleEmptyIcon);
             var card = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
-            if (!startMenu) card.Children.Add(new TextBlock { Text = isFull ? "Full" : "Empty", HorizontalAlignment = HorizontalAlignment.Center });
+            if (!startMenu) card.Children.Add(new TextBlock { Text = isFull ? L.Text("Full") : L.Text("Empty"), HorizontalAlignment = HorizontalAlignment.Center });
             var image = new Image { Width = 48, Height = 48, Stretch = Stretch.Uniform };
             card.Children.Add(image);
             var filename = new TextBlock { TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
             card.Children.Add(filename);
-            var browse = new Button { Content = "Browse\u2026", HorizontalAlignment = HorizontalAlignment.Center };
-            var reset = new Button { Content = "Restore default", HorizontalAlignment = HorizontalAlignment.Center };
+            var browse = new Button { Content = L.Text("Browse\u2026"), HorizontalAlignment = HorizontalAlignment.Center };
+            var reset = new Button { Content = L.Text("Restore default"), HorizontalAlignment = HorizontalAlignment.Center };
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
             actions.Children.Add(reset); actions.Children.Add(browse); card.Children.Add(actions);
             int revision = 0;
@@ -609,7 +609,7 @@ internal sealed class ItemPropertiesWindow : Window
                     || (!string.IsNullOrWhiteSpace(defaultPath) && string.Equals(
                         BundledIconPath.Resolve(box.Text.Trim(), assets), BundledIconPath.Resolve(defaultPath, assets), StringComparison.OrdinalIgnoreCase));
                 reset.IsEnabled = !isDefault;
-                filename.Text = isDefault ? "Default" : Path.GetFileName(path);
+                filename.Text = isDefault ? L.Text("Default") : Path.GetFileName(path);
                 ToolTipService.SetToolTip(filename, isDefault ? null : path);
                 try
                 {
@@ -705,7 +705,7 @@ internal sealed class ItemPropertiesWindow : Window
                     || !string.Equals(recordingFolder.Text.Trim(), current.Recordings, StringComparison.OrdinalIgnoreCase))
                     SnippingToolSettings.Apply(screenshotFolder.Text, recordingFolder.Text);
                 dock.InvalidateCapturePaths();
-                if (captureSettingsError != null) captureSettingsError.Text = "These folders also apply to Snipping Tool.";
+                if (captureSettingsError != null) captureSettingsError.Text = L.Text("These folders also apply to Snipping Tool.");
             }
             catch (Exception ex) { Log.Write(ex); if (captureSettingsError != null) captureSettingsError.Text = "Could not apply Snipping Tool folders: " + ex.Message; return; }
         }
@@ -738,7 +738,7 @@ internal sealed class ItemPropertiesWindow : Window
         if (item.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && item.Arguments != oldArguments && !string.IsNullOrEmpty(item.ExecutablePath)) item.Target = item.ExecutablePath;
         if (thumbnail != null) { item.ShowThumbnail = thumbnail.IsOn; item.Folder.StackIcon = false; }
         if (downloadsDisplay != null) { item.ShowThumbnail = downloadsDisplay.SelectedIndex == 1; item.Folder.StackIcon = false; }
-        if (downloadsView?.SelectedItem is FolderView view) item.Folder.View = view;
+        if (downloadsView?.SelectedItem is ComboBoxItem { Tag: FolderView view }) item.Folder.View = view;
         if (downloadsSort != null) item.Folder.Sort = (FolderSort)Math.Clamp(downloadsSort.SelectedIndex, 0, 4);
         if (folderPrimaryToggle != null)
         {

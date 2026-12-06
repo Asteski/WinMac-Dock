@@ -60,6 +60,7 @@ public partial class App : Application
     {
         if (startupRegistrationChecked || Dock == null || !Dock.StartupComplete || secondaryDocks.Any(d => !d.StartupComplete)) return;
         startupRegistrationChecked = true;
+        DockUpdates.Start(Dock);
         _ = Task.Run(() =>
         {
             try
@@ -74,6 +75,8 @@ public partial class App : Application
         if (Dock == null) return;
         foreach (var dock in secondaryDocks.Prepend(Dock).Where(d => d != source)) dock.SetExplicitVisibility(show, false);
     }
+    internal static bool CanInstallUpdate => Dock != null && secondaryDocks.Prepend(Dock).All(window => window.CanInstallUpdate);
+
     internal static void CloseSecondaryDocks()
     {
         syncing = true;

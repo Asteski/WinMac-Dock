@@ -8,7 +8,7 @@ internal sealed partial class DockWindow
     private void AddDockSettingsMenu(MenuFlyout menu, bool fromTray = false)
     {
         var icon = new ImageIcon();
-        var item = new MenuFlyoutItem { Text = "Dock settings", Icon = fromTray ? icon : Glyph("\uE713") };
+        var item = new MenuFlyoutItem { Text = L.Text("Dock settings"), Icon = fromTray ? icon : Glyph("\uE713") };
         item.Click += (_, _) => ShowSettings();
         menu.Items.Add(item);
         if (!fromTray) return;

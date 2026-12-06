@@ -35,4 +35,6 @@
     <PropertyGroup><Win32Manifest></Win32Manifest><EmbeddedWin32Manifest></EmbeddedWin32Manifest><NoWin32Manifest>false</NoWin32Manifest></PropertyGroup>
   </Target>
   <ItemGroup><Content Include="../../assets/fonts/SnSkFluent.ttf" Link="assets/fonts/SnSkFluent.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /><Content Include="../../assets/start-button/*.svg" Link="assets/start-button/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="../../docs/licenses/*.txt" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="InstallUpdate.ps1" LogicalName="WinMac.Dock.InstallUpdate.ps1" /></ItemGroup>
 </Project>

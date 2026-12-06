@@ -89,6 +89,8 @@ public sealed record FolderOptions
     public int GridRows { get; set; } = 5;
     public int GridColumns { get; set; } = 5;
     public bool? HideFolderNameInGrid { get; set; } = false;
+    [JsonPropertyName("AnimateFlyoutStack"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyAnimateFlyoutStack { get; set; }
     public bool ShowFanOpenDownloads { get; set; } = true;
     public bool ShowDownloadsIconUnderStack { get; set; }
     public bool OpenNewDownloadsAutomatically { get; set; }
@@ -104,9 +106,9 @@ public sealed record DockItem
     public AdditionalCommandsVisibility EdgeWorkspacesCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public AdditionalCommandsVisibility EdgeProfilesCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public AdditionalCommandsVisibility EdgeFavoritesCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
-    public int RecentFileLimit { get; set; } = 10;
-    public int RecentFolderLimit { get; set; } = 10;
-    public bool ShowRecentFiles { get; set; }
+    public int RecentFileLimit { get; set; } = 5;
+    public int RecentFolderLimit { get; set; } = 5;
+    public bool ShowRecentFiles { get; set; } = true;
     public bool ShowRecentFolders { get; set; } = true;
     public AdditionalCommandsVisibility ExplorerRecentCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
     public AdditionalCommandsVisibility ExplorerPinnedCommands { get; set; } = AdditionalCommandsVisibility.Submenu;
@@ -170,6 +172,8 @@ public sealed record AutomaticPinStyle
 
 public sealed record DockSettings
 {
+    public string Language { get; set; } = "";
+    public bool AutomaticUpdates { get; set; }
     public bool KeepVisibleOnDesktop { get; set; } = true;
     public Dictionary<string, DockItem> RememberedItemProperties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int Version { get; set; } = 1;
@@ -299,14 +303,16 @@ public sealed record DockSettings
     public bool FollowWindowsAnimations { get; set; } = true;
     public bool ShowIconHighlights { get; set; }
     public bool ShowIconHoverHighlights { get; set; } = true;
-    public bool OverrideWheelScrollWithModifier { get; set; }
-    public DockWheelAction WheelAction { get; set; }
+    public bool OverrideWheelScrollWithModifier { get; set; } = true;
+    public DockWheelAction WheelAction { get; set; } = DockWheelAction.AppVolume;
     public bool ShowDockShadow { get; set; } = true;
     public bool ShowFlyoutShadows { get; set; } = true;
     public bool AnimateFolderFlyoutOpening { get; set; } = true;
     public ItemIndicatorShape? UnpinnedIndicatorShape { get; set; }
     public IndicatorPillSize? UnpinnedIndicatorSize { get; set; }
     public string UnpinnedIndicatorColor { get; set; } = "";
+    private bool? animateFolderStacks;
+    public bool AnimateFolderStacks { get => animateFolderStacks ?? true; set => animateFolderStacks = value; }
     public bool AnimateFolderFlyoutClosing { get; set; }
     public DockHighlightMode HighlightMode { get; set; } = DockHighlightMode.Background;
     public bool ShowIconLabels { get; set; } = true;
@@ -411,6 +417,11 @@ public sealed record DockSettings
         foreach (var rule in TaskClickOverrides) { rule.Actions ??= new(); rule.Actions.Validate(); }
         for (int index = 0; index < Items.Count; index++) Items[index] = DockApplicationIdentity.NormalizePin(Items[index]);
         var ids = new HashSet<string>();
+        RememberedItemProperties.TryGetValue("module:downloads", out var savedDownloads);
+        animateFolderStacks ??= Items.FirstOrDefault(i => i.Kind == ItemKind.Folder && string.Equals(i.Name, "Downloads", StringComparison.OrdinalIgnoreCase))?.Folder?.LegacyAnimateFlyoutStack
+            ?? savedDownloads?.Folder?.LegacyAnimateFlyoutStack ?? true;
+        foreach (var folderItem in Items.Concat(RememberedItemProperties.Values))
+            if (folderItem.Folder is { } folder) folder.LegacyAnimateFlyoutStack = null;
         foreach (var item in Items.Concat(RememberedItemProperties.Values))
         {
             ModuleIconDefaults.Upgrade(item);

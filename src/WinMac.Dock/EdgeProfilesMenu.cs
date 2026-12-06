@@ -19,16 +19,16 @@ internal sealed partial class DockWindow
             }
         }
         catch (Exception ex) { Log.Write(ex); }
-        if (entries.Count == 0) entries.Add(new MenuFlyoutItem { Text = "No profiles found", IsEnabled = false });
+        if (entries.Count == 0) entries.Add(new MenuFlyoutItem { Text = L.Text("No profiles found"), IsEnabled = false });
         if (item.EdgeProfilesCommands == AdditionalCommandsVisibility.Submenu)
         {
-            var profiles = new MenuFlyoutSubItem { Text = "Profiles", Icon = Glyph("\uE716") };
+            var profiles = new MenuFlyoutSubItem { Text = L.Text("Profiles"), Icon = Glyph("\uE716") };
             foreach (var entry in entries) profiles.Items.Add(entry);
             menu.Items.Add(profiles);
         }
         else
         {
-            menu.Items.Add(new MenuFlyoutItem { Text = "Profiles", IsEnabled = false });
+            menu.Items.Add(new MenuFlyoutItem { Text = L.Text("Profiles"), IsEnabled = false });
             foreach (var entry in entries) menu.Items.Add(entry);
         }
         menu.Items.Add(new MenuFlyoutSeparator());

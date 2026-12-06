@@ -25,7 +25,7 @@ internal sealed class FolderPane : UserControl, IDisposable
     private CancellationTokenSource? cancellation;
     private readonly string path;
     private string? listingError;
-    internal bool IsFan => item.Folder.View == FolderView.Fan && DockWindow.IsDownloads(item);
+    internal bool IsFan => item.Folder.View == FolderView.Fan && !item.IsAutoUsbPin;
     internal double FanAnchorX { get; private set; }
     private bool ShowHeading => !(item.Folder.HideFolderNameInGrid ?? false);
     private const double HeaderHeight = 63;
@@ -159,14 +159,28 @@ internal sealed class FolderPane : UserControl, IDisposable
         root.Children.Add(status); root.Children.Add(body);
         KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) { dismiss(); e.Handled = true; } };
         AllowDrop = true;
-        DragOver += (_, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = (e.Modifiers & DragDropModifiers.Shift) != 0 ? DataPackageOperation.Move : DataPackageOperation.Copy; };
+        DragOver += (_, e) =>
+        {
+            try
+            {
+                if (DragDataAccess.Read(e).Contains(StandardDataFormats.StorageItems))
+                    e.AcceptedOperation = (e.Modifiers & DragDropModifiers.Shift) != 0 ? DataPackageOperation.Move : DataPackageOperation.Copy;
+            }
+            catch (Exception ex)
+            {
+                e.AcceptedOperation = DataPackageOperation.None;
+                e.Handled = true;
+                DragDataAccess.LogFailure(ex);
+            }
+        };
         Drop += async (_, e) =>
         {
-            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             var deferral = e.GetDeferral();
             try
             {
-                var files = await e.DataView.GetStorageItemsAsync();
+                var data = DragDataAccess.Read(e);
+                if (!data.Contains(StandardDataFormats.StorageItems)) return;
+                var files = await data.GetStorageItemsAsync();
                 var paths = files.Select(f => f.Path).ToArray();
                 var move = TransferPolicy.Move(paths, path, (e.Modifiers & DragDropModifiers.Control) != 0, (e.Modifiers & DragDropModifiers.Shift) != 0);
                 owner.TryAction(() => ShellService.Transfer(owner.Handle, paths, path, move)); await Reload();
@@ -181,7 +195,7 @@ internal sealed class FolderPane : UserControl, IDisposable
     {
         if (disposed) return;
         cancellation?.Cancel(); cancellation?.Dispose(); cancellation = new(); var token = cancellation.Token;
-        heading.Text = DockWindow.FolderHeading(item); status.Text = "Loading…";
+        heading.Text = DockWindow.FolderHeading(item); status.Text = L.Text("Loading…");
         watcher?.Dispose(); watcher = null;
         try
         {
@@ -194,12 +208,12 @@ internal sealed class FolderPane : UserControl, IDisposable
                 FileSystemEventHandler changed = (_, e) => DispatcherQueue.TryEnqueue(() => { IconService.Invalidate(e.FullPath); refresh.Stop(); refresh.Start(); });
                 watcher.Created += changed; watcher.Deleted += changed; watcher.Changed += changed;
                 watcher.Renamed += (_, _) => DispatcherQueue.TryEnqueue(() => { refresh.Stop(); refresh.Start(); });
-                watcher.Error += (_, _) => DispatcherQueue.TryEnqueue(() => { listingError = status.Text = "Folder notifications interrupted. Reopen to refresh."; Render(); });
+                watcher.Error += (_, _) => DispatcherQueue.TryEnqueue(() => { listingError = status.Text = L.Text("Folder notifications interrupted. Reopen to refresh."); Render(); });
             }
         }
         catch (OperationCanceledException) { }
     }
-    private async Task SetOpenDownloadsIcon(Image image)
+    private async Task SetOpenFolderIcon(Image image)
     {
         var icon = await IconService.Load(IconService.PathFor(item),
             imageFile: !string.IsNullOrEmpty(IconService.CustomPathFor(item)), requestedPixels: IconRaster.Pixels(image.Width, owner.RasterScale));
@@ -237,8 +251,9 @@ internal sealed class FolderPane : UserControl, IDisposable
     private void RenderFan()
     {
         var rows = item.Folder.Descending ? entries.Take(10).ToArray() : entries.TakeLast(10).ToArray();
-        var openDownloads = new FolderEntry(path, "Open Downloads", true, default, default, "");
-        if (item.Folder.ShowFanOpenDownloads) rows = [openDownloads, .. rows];
+        bool downloads = DockWindow.IsDownloads(item);
+        var openFolder = new FolderEntry(path, downloads ? "Open Downloads" : $"Open {item.Name} folder", true, default, default, "");
+        if (ShowHeading && (!downloads || item.Folder.ShowFanOpenDownloads)) rows = [openFolder, .. rows];
         if (rows.Length == 0)
         {
             Width = Height = double.NaN;
@@ -291,7 +306,7 @@ internal sealed class FolderPane : UserControl, IDisposable
             line.Children.Add(caption);
             line.Children.Add(art);
             var button = new Button { Template = fanTemplate, Content = line, Height = Math.Min(pitch, Math.Max(40, size + 2 * verticalInset)), Padding = new Thickness(leftInset, verticalInset, rightInset, verticalInset), BorderThickness = new Thickness(0),
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinHeight = 0, MinWidth = 0, ContextFlyout = ReferenceEquals(row, openDownloads) ? null : MakeMenu(row),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), MinHeight = 0, MinWidth = 0, ContextFlyout = ReferenceEquals(row, openFolder) ? null : MakeMenu(row),
                 RenderTransformOrigin = new Windows.Foundation.Point(1, .5),
                 RenderTransform = new Microsoft.UI.Xaml.Media.RotateTransform { Angle = (belowDock ? -1 : 1) * distance * 1.05 } };
             var slot = new Grid { Width = rowWidth };
@@ -303,7 +318,7 @@ internal sealed class FolderPane : UserControl, IDisposable
             button.Click += (_, _) => { dismiss(); owner.TryAction(() => ShellService.Open(row.Path)); };
             ShellTooltips.Attach(button, row.Path);
             canvas.Children.Add(slot);
-            if (ReferenceEquals(row, openDownloads)) _ = SetOpenDownloadsIcon(art);
+            if (ReferenceEquals(row, openFolder)) _ = SetOpenFolderIcon(art);
             else _ = SetImage(art, row);
         }
         Content = canvas;
@@ -425,7 +440,7 @@ internal sealed class FolderPane : UserControl, IDisposable
         }
         else if (DockWindow.IsDownloads(item) && !item.Folder.Descending) { foreach (var row in entries) list.Items.Add(row); loaded = entries.Count; }
         else AddPage();
-        var more = new Button { Content = "Load more", HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = loaded < entries.Count ? Visibility.Visible : Visibility.Collapsed };
+        var more = new Button { Content = L.Text("Load more"), HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = loaded < entries.Count ? Visibility.Visible : Visibility.Collapsed };
         more.Click += (_, _) => { AddPage(); more.Visibility = loaded < entries.Count ? Visibility.Visible : Visibility.Collapsed; };
         container.Children.Add(more); body.Content = container;
         if (!initialGridScrollApplied && DockWindow.IsDownloads(item) && !item.Folder.Descending && entries.Count > 0)
@@ -516,12 +531,12 @@ internal sealed class FolderPane : UserControl, IDisposable
     {
         var menu = new MenuFlyout();
         owner.StyleMenu(menu);
-        var open = new MenuFlyoutItem { Text = "Open", Icon = DockWindow.Glyph(row.IsFolder ? "\uE8DA" : "\uE8E5") }; open.Click += (_, _) => owner.TryAction(() => ShellService.Open(row.Path)); menu.Items.Add(open);
+        var open = new MenuFlyoutItem { Text = L.Text("Open"), Icon = DockWindow.Glyph(row.IsFolder ? "\uE8DA" : "\uE8E5") }; open.Click += (_, _) => owner.TryAction(() => ShellService.Open(row.Path)); menu.Items.Add(open);
         owner.AddFileActions(menu, row.Path);
-        var downloads = new MenuFlyoutItem { Text = DockWindow.IsDownloads(item) ? "Open Downloads" : "Open containing folder", Icon = DockWindow.Glyph(DockWindow.IsDownloads(item) ? "\uE838" : "\uED25") };
+        var downloads = new MenuFlyoutItem { Text = DockWindow.IsDownloads(item) ? L.Text("Open Downloads") : L.Text("Open containing folder"), Icon = DockWindow.Glyph(DockWindow.IsDownloads(item) ? "\uE838" : "\uED25") };
         downloads.Click += (_, _) => owner.TryAction(() => ShellService.Open(item.Target));
         menu.Items.Add(downloads);
-        var pin = new MenuFlyoutItem { Text = "Pin to dock", Icon = DockWindow.Glyph("\uE718") }; pin.Click += (_, _) => owner.PinFromFolder(ShellService.FromPath(row.Path)); menu.Items.Add(pin); return menu;
+        var pin = new MenuFlyoutItem { Text = L.Text("Pin to dock"), Icon = DockWindow.Glyph("\uE718") }; pin.Click += (_, _) => owner.PinFromFolder(ShellService.FromPath(row.Path)); menu.Items.Add(pin); return menu;
     }
     private void ShowRowContextMenu(UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs args)
     {

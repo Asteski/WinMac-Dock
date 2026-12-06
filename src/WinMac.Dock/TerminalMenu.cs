@@ -107,7 +107,7 @@ internal sealed partial class DockWindow
     {
         var profiles = ShellService.TerminalProfiles(item);
         if (profiles.Count == 0) return false;
-        var submenu = new MenuFlyoutSubItem { Text = "Profiles", Icon = Glyph("\uEC6C") };
+        var submenu = new MenuFlyoutSubItem { Text = L.Text("Profiles"), Icon = Glyph("\uEC6C") };
         foreach (var profile in profiles)
         {
             IconElement? icon = profile.Icon == "" ? null : Glyph("\uE756");
@@ -123,7 +123,7 @@ internal sealed partial class DockWindow
         }
         if (item.AdditionalCommands == AdditionalCommandsVisibility.MainMenu)
         {
-            menu.Items.Add(new MenuFlyoutItem { Text = "Profiles", IsEnabled = false });
+            menu.Items.Add(new MenuFlyoutItem { Text = L.Text("Profiles"), IsEnabled = false });
             var commands = submenu.Items.ToArray(); submenu.Items.Clear();
             foreach (var command in commands) menu.Items.Add(command);
         }

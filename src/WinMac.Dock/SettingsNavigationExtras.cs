@@ -12,6 +12,7 @@ internal sealed partial class SettingsWindow
         public string? DetailTitle { get; init; }
         public Visibility DetailVisibility => DetailTitle == null ? Visibility.Collapsed : Visibility.Visible;
         public double CategoryWidth { get; set; }
+        public string CategoryLabel => L.Text(Category);
         public override string ToString() => Label;
     }
 
@@ -23,7 +24,7 @@ internal sealed partial class SettingsWindow
         var header = new StackPanel { Spacing = 2 };
         header.Children.Add(heading);
         if (!string.IsNullOrEmpty(description))
-            header.Children.Add(new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, Opacity = .75, FontSize = 13 });
+            header.Children.Add(new TextBlock { Text = L.Text(description), TextWrapping = TextWrapping.Wrap, Opacity = .75, FontSize = 13 });
         var group = new StackPanel { Spacing = 8, Tag = heading };
         group.Children.Add(header);
         group.Children.Add(card);
@@ -44,16 +45,17 @@ internal sealed partial class SettingsWindow
         };
 
     private AutoSuggestBox? settingsSearch;
+    private readonly SettingsTargetHighlighter searchHighlighter = new();
 
     private IEnumerable<SearchResult> SearchRows(string category, StackPanel panel) =>
         panel.Children.SelectMany(element => SearchGroupRows(element))
             .Where(entry => entry.Row.Visibility == Visibility.Visible)
             .Select(entry => new SearchResult(category, entry.Row switch
             {
-                TextBlock { Tag: string title } heading when heading.Text == title => title,
+                TextBlock { Tag: string title } heading when heading.Text == L.Text(title) => heading.Text,
                 TextBlock => "",
                 Button { Content: string label } => label,
-                StackPanel { Tag: "Installed version" } => "Check for updates",
+                StackPanel { Tag: "Installed version" } => L.Text("Check for updates"),
                 _ when Microsoft.UI.Xaml.Automation.AutomationProperties.GetLabeledBy(entry.Row) is TextBlock caption => caption.Text,
                 _ => entry.Row.Tag as string ?? ""
             }, entry.Row, entry.Group));
@@ -62,7 +64,7 @@ internal sealed partial class SettingsWindow
     {
         var search = settingsSearch = new AutoSuggestBox
         {
-            PlaceholderText = "Find a setting",
+            PlaceholderText = L.Text("Find a setting"),
             ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
                 <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
                     <Grid ColumnSpacing="6">
@@ -72,7 +74,7 @@ internal sealed partial class SettingsWindow
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Width="{Binding CategoryWidth}" Text="{Binding Category}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Width="{Binding CategoryWidth}" Text="{Binding CategoryLabel}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             <FontIcon Visibility="{Binding DetailVisibility}" Margin="6,0" Width="8" Glyph="&#xE76C;" FontSize="8" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             <TextBlock Text="{Binding DetailTitle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </StackPanel>
@@ -118,6 +120,7 @@ internal sealed partial class SettingsWindow
             var destination = settingsNavigation.MenuItems.OfType<NavigationViewItem>().SelectMany(item => new[] { item }.Concat(item.MenuItems.OfType<NavigationViewItem>()))
                 .FirstOrDefault(item => Equals(item.Tag, result.Category));
             if (destination == null) return;
+            searchHighlighter.Clear();
             settingsNavigation.SelectedItem = destination;
             if (result.Label == "Check for updates") CheckForUpdates();
             if (result.Target == null)
@@ -142,6 +145,12 @@ internal sealed partial class SettingsWindow
                     VerticalAlignmentRatio = 0,
                     VerticalOffset = 12,
                     AnimationDesired = false
+                });
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (target.XamlRoot != null)
+                        searchHighlighter.Highlight(target, !dock.Settings.ReduceMotion &&
+                            (!dock.Settings.FollowWindowsAnimations || new Windows.UI.ViewManagement.UISettings().AnimationsEnabled));
                 });
             });
         };
@@ -175,8 +184,8 @@ internal sealed partial class SettingsWindow
         pane.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(
             (_, _) => AnimatedIcon.SetState(icon, "PointerOver")), true);
         pane.PointerCaptureLost += (_, _) => AnimatedIcon.SetState(icon, "Normal");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pane, "Toggle menu");
-        ToolTipService.SetToolTip(pane, "Toggle menu");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pane, L.Text("Toggle menu"));
+        ToolTipService.SetToolTip(pane, L.Text("Toggle menu"));
         pane.Click += (_, _) => nav.IsPaneOpen = !nav.IsPaneOpen;
         return pane;
     }
@@ -280,7 +289,7 @@ internal sealed partial class SettingsWindow
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (label, step) in new[] { ("Move left", -1), ("Move right", 1) })
         {
-            var button = new Button { Content = label, MinWidth = 88 };
+            var button = new Button { Content = L.Text(label), MinWidth = 88 };
             button.Click += (_, _) =>
             {
                 int index = list.SelectedIndex;
@@ -293,7 +302,7 @@ internal sealed partial class SettingsWindow
             };
             actions.Children.Add(button);
         }
-        var reset = new Button { Content = "Reset", MinWidth = 88 };
+        var reset = new Button { Content = L.Text("Reset"), MinWidth = 88 };
         reset.Click += (_, _) =>
         {
             var defaults = DownloadPinLayout.NormalizeOrder(null);
