@@ -23,8 +23,8 @@
 ---
 
 <p align="center">
-  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.0.0/WinMac-Dock-1.0.0-x64-Setup.exe"><img alt="Download x64" src="https://img.shields.io/badge/Download-x64-0078D6?style=for-the-badge"></a>
-  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.0.0/WinMac-Dock-1.0.0-arm64-Setup.exe"><img alt="Download ARM64" src="https://img.shields.io/badge/Download-ARM64-00A86B?style=for-the-badge"></a>
+  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.1.0/WinMac-Dock-1.0.0-x64-Setup.exe"><img alt="Download x64" src="https://img.shields.io/badge/Download-x64-0078D6?style=for-the-badge"></a>
+  <a href="https://github.com/Asteski/WinMac-Dock/releases/download/v1.1.0/WinMac-Dock-1.0.0-arm64-Setup.exe"><img alt="Download ARM64" src="https://img.shields.io/badge/Download-ARM64-00A86B?style=for-the-badge"></a>
 </p>
 <p align="center">
   <img alt="Latest Release" src="https://img.shields.io/github/v/release/Asteski/WinMac-Dock">
@@ -35,7 +35,6 @@
   <img alt="Downloads (latest release)" src="https://img.shields.io/github/downloads/Asteski/WinMac-Dock/latest/total">
 </p>
 
-</p>
 <p align="center">
   <img src="https://github.com/Asteski/WinMac-Dock/blob/3b64ea8fa7581786ee5bda0c204ddc84bfaeb117/img/img01.png" alt="WinMac Dock Light Mode">
 </p>
@@ -66,13 +65,19 @@
 
 - **Visibility:** Configure automatic hiding, edge reveal, fullscreen behavior and exclusions, screen-space reservation, and a customizable show/hide keyboard shortcut.
 
-- **Folders and Downloads:** Browse folder contents in grid, list, or menu views, with sorting and folder-stack previews. Automatically pin newly downloaded files to a separate dock section, limit how many are retained, and optionally unpin them after opening. Automatically pin attached external disks, USB sticks and memory cards to a separate dock section.
+- **Folders and Downloads:** Browse folder contents in Fan, Grid, List, or Menu views, with sorting and animated folder-stack previews. Automatically pin newly downloaded files to a separate dock section, limit how many are retained, and optionally unpin them after opening. Automatically pin attached external disks, USB sticks and memory cards to a separate dock section.
   
 - **Recycle Bin:** Drop files and folders onto its icon to recycle them, empty the bin from its context menu, and optionally play sounds for both actions. Customize its empty and full icons separately.
 
-- **Per-item customization:** Change names, icons, launch arguments, working directories, and supported administrator-launch options. Customized item and module properties are remembered when unpinned and restored when pinned again.
+- **Per-item customization:** Change names, icons, launch arguments, working directories, and supported administrator-launch options. Customized application, folder, and module properties are remembered when unpinned and restored when pinned again. File preferences are not restored when repinning; newly pinned files use thumbnails by default.
 
-- **Custom icons:** Use _ICO, PNG, JPG/JPEG, BMP, GIF, WebP_ or _SVG_ images, or select icons embedded in _DLL_ and _EXE_ files. Assign separate icons for light and dark mode.
+- **Custom icons:** Use _ICO, PNG, JPG/JPEG, BMP, GIF, WebP_ or _SVG_ images, or select icons embedded in _DLL_ and _EXE_ files. Assign separate icons for light and dark mode, or link them to use the same artwork in both themes.
+
+- **Mouse actions and animations:** Configure middle-click behavior and use the scroll wheel to cycle app windows, change app or system volume, switch virtual desktops, or adjust monitor brightness. Choose Bounce, Blink, or Pulse for app attention, and control Dock and flyout shadows independently.
+
+- **Clipboard content:** Use **Copy image** for supported image files and screenshots, or **Copy file content** for text formats such as TXT, Markdown, JSON, and source code. These commands copy the content rather than the file itself.
+
+- **Language:** Choose the **Dock display language** in General settings. The 22-language selection matches PowerToys. Translation is experimental and may be incomplete or inaccurate; changing the language requires a restart.
 
 - **Exclusions:** Exclude any running app from appearing in the dock by window title, process name, or window class.
 
@@ -89,6 +94,14 @@ Windows 11 build **22621 or newer** is required. Choose **x64** for Intel/AMD PC
 Published builds are self-contained: a separate .NET installation is not required. 
 
 Running the executable again opens Settings or activates the existing Settings window. Right-click the dock background or use its tray menu to access Settings and other commands.
+
+### Updates
+
+**Check for updates** checks GitHub for newer releases. **View release notes** opens the releases page.
+
+Starting with 1.1.0, installed NSIS and MSIX copies support **Download and install updates automatically** under **General → Version & updates**. This option is off by default; enable it and select **Apply** or **OK**. The Dock periodically checks for updates matching the installed architecture and package type, verifies the download, and restarts to install it after Settings and item editors are closed. All-users installations may require administrator permission.
+
+Portable copies remain check-only: download the newer ZIP and replace the published files while the Dock is closed. Version 1.0.0 does not install updates automatically, so install 1.1.0 manually to enable this feature.
 
 ### Installer commands
 
@@ -116,10 +129,14 @@ The app stays closed after installation unless you select the launch option or s
 - Pin applications, shortcuts, files, and folders by dragging them onto the dock or using its context menu. Removing a pin does not delete its target.
 - Drag pinned items to reorder them. Lock icon positions to prevent rearranging and pinning by dropping. The optional Shift requirement controls dragging an item outside the dock to remove it.
 - Click running applications to activate or restore their windows. Default clicks can minimize an active window; middle-click requests a normal close. Configure individual or default mouse-button actions in Settings or an item's context menu.
+- Configure **Mouse scroll wheel action** under **Advanced → Mouse actions**. When the Dock needs to scroll, the modifier option lets you hold **Ctrl** or **Alt** to use the selected action instead.
+- Under **Effects**, set **Animations** to **Windows default**, **Enabled**, or **Disabled**. Windows default follows the Windows animation setting; Enabled allows Dock animations independently of that setting.
 - Group windows of the same application, or keep separate window items. Combining pinned launchers with running windows is a separate setting. Windows from other virtual desktops are excluded unless **Show items from all virtual desktops** is enabled.
 - **Minimize to dock** supplies Windows with the corresponding icon's minimize/restore destination. **Show minimized applications only** filters unpinned windows and requires Minimize to dock. Pinned launchers remain available.
-- Use folder **Grid**, **List**, or native **Menu** views, with per-folder sorting, icon size, grid dimensions, and stacked previews. Custom light/dark icons and SVG artwork are supported.
-- Downloads, connected drives, screenshots, and screen recordings can appear automatically. Configure these through Downloads, File Explorer, and Snipping Tool settings. **Item order** controls the order of automatic groups and running windows after pinned items.
+- Use folder **Fan**, **Grid**, **List**, or native **Menu** views, with per-folder sorting, icon size, grid dimensions, and stacked previews. Custom light/dark icons and SVG artwork are supported.
+- Downloads, connected drives, screenshots, and screen recordings can appear automatically. Configure these through Downloads, File Explorer, and Snipping Tool settings. **Items order** controls the order of automatic groups, running windows, and Recycle Bin after pinned items.
+- File Explorer settings let you show recent files and folders independently and set their limits. Both are enabled by default, with a limit of five each.
+- **Use Explorer's delete confirmation dialogue**, under **Advanced → Items**, follows the Windows confirmation setting. Enabling it in the Dock does not turn on confirmations disabled in Windows.
 - Recycle Bin supports empty/full icons, confirmation, separate recycling/emptying sounds, playback previews, and volume controls up to 200%.
 
 For more information go to [Wiki Documentation page](https://github.com/Asteski/WinMac-Dock/wiki).
