@@ -71,7 +71,7 @@
 
 - **Per-item customization:** Change names, icons, launch arguments, working directories, and supported administrator-launch options. Customized application, folder, and module properties are remembered when unpinned and restored when pinned again. File preferences are not restored when repinning; newly pinned files use thumbnails by default.
 
-- **Custom icons:** Use _ICO, PNG, JPG/JPEG, BMP, GIF, WebP_ or _SVG_ images, or select icons embedded in _DLL_ and _EXE_ files. Assign separate icons for light and dark mode, or link them to use the same artwork in both themes.
+- **Custom icons:** Use _ICO, PNG, JPG/JPEG, BMP, GIF, WebP_ or _SVG_ images, or select icons embedded in _DLL_ and _EXE_ files. Assign separate icons for light and dark mode, or link them to use the same icon in both themes.
 
 - **Mouse actions and animations:** Configure middle-click behavior and use the scroll wheel to cycle app windows, change app or system volume, switch virtual desktops, or adjust monitor brightness. Choose Bounce, Blink, or Pulse for app attention, and control Dock and flyout shadows independently.
 
